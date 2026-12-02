@@ -57,9 +57,11 @@ jobs:
       - name: Install build and test libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lld fontconfig \
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 fontconfig \
             libfontconfig1 libfreetype6 libharfbuzz0b libxkbcommon0 \
             fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji
+          # ThinLTO needs the LLVM major version used by this Odin release.
+          printf '%s\n' /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
 
       - name: Verify and extract Odin and just
         run: |
@@ -90,6 +92,8 @@ jobs:
           mkdir -p build
           vet_options=$(just --evaluate vet_flags)
           read -r -a vet_flags <<< "$vet_options"
+          clang --version
+          ld.lld --version
           # Keep libm linked for the renderer.
           odin build src -out:build/opaste -o:speed -lto:thin -min-link-libs -microarch:generic "${vet_flags[@]}"
           status=0
