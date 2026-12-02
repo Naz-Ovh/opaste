@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchestrator</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fdf6ea, #1c1a24);
+    --card: light-dark(#fffdf8, #282533);
+    --ink: light-dark(#2f2a3a, #f3eefc);
+    --soft: light-dark(#6d6579, #aea6bf);
+    --line: light-dark(#e9dfcf, #3b3649);
+    --queued: light-dark(#8b8398, #8f88a1);
+    --working: light-dark(#2f6fde, #7fb0ff);
+    --reviewing: light-dark(#8a4fd8, #c79bff);
+    --fixing: light-dark(#b96a00, #ffbd5c);
+    --done: light-dark(#1f8a55, #6fdc9f);
+    --blocked: light-dark(#c2392f, #ff8d84);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; padding: 32px 20px 64px; max-width: 1000px;
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.45 ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif;
+  }
+  h1 { margin: 0; font-size: 28px; line-height: 1.15; overflow-wrap: anywhere; }
+  h2 { margin: 32px 0 10px; font-size: 16px; }
+  .head { display: flex; gap: 16px; align-items: center; }
+  .boss { font-size: 46px; line-height: 1; }
+  .soft { color: var(--soft); font-size: 14px; }
+  .head > div, .what { min-width: 0; overflow-wrap: anywhere; }
+  .track { height: 14px; margin: 24px 0 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .fill { height: 100%; width: 0; border-radius: 99px; background: var(--done); transition: width .6s ease; }
+  .row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  #tasks { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); margin-top: 24px; }
+  .task {
+    --c: var(--queued);
+    display: flex; gap: 14px; padding: 16px; border-radius: 18px;
+    background: var(--card); border: 2px solid var(--line);
+  }
+  .task.active { border-color: var(--c); }
+  .pet { font-size: 34px; line-height: 1.1; }
+  .name { font-weight: 700; }
+  .state { color: var(--c); font-weight: 700; font-size: 14px; }
+  .working { --c: var(--working); } .reviewing { --c: var(--reviewing); }
+  .fixing { --c: var(--fixing); } .done { --c: var(--done); }
+  .blocked, .failed { --c: var(--blocked); }
+  .queued .pet { opacity: .45; }
+  ol { margin: 0; padding: 0; list-style: none; }
+  li { display: flex; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
+  li time { flex: none; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .confetti { position: fixed; top: -40px; font-size: 24px; pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .working .pet { animation: hop .7s ease-in-out infinite alternate; }
+    .fixing .pet { animation: wiggle .35s ease-in-out infinite alternate; }
+    .reviewing .pet { animation: tilt 1.6s ease-in-out infinite alternate; }
+    .confetti { animation: fall var(--t) ease-in forwards; }
+  }
+  @keyframes hop { to { transform: translateY(-7px); } }
+  @keyframes wiggle { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+  @keyframes tilt { from { transform: rotate(-7deg); } to { transform: rotate(7deg) scale(1.06); } }
+  @keyframes fall { to { transform: translateY(115vh) rotate(540deg); opacity: 0; } }
+</style>
+</head>
+<body>
+<header class="head">
+  <div class="boss" id="boss" aria-hidden="true">👑</div>
+  <div>
+    <h1 id="title">Waiting for the boss</h1>
+    <div class="soft" id="doing">No status yet. This page updates by itself.</div>
+  </div>
+</header>
+<div class="track"><div class="fill" id="fill"></div></div>
+<div class="row soft"><span id="count"></span><span id="fresh"></span></div>
+<main id="tasks"></main>
+<section id="log" hidden><h2>What happened</h2><ol id="events"></ol></section>
+<script>
+  // Reads status.js next to this file. Every value is shown as text, never as HTML.
+  const PETS = ['🦊', '🐙', '🐝', '🦉', '🐸', '🐼', '🦦', '🐢', '🦄', '🐧', '🐿️', '🦀'];
+  const LABELS = {
+    queued: 'Napping until its turn', working: 'Busy coding', reviewing: 'Boss is checking',
+    fixing: 'Fixing things', done: 'Accepted', blocked: 'Stuck, needs help', failed: 'Did not make it'
+  };
+  const BOSS = { planning: '🤔', running: '👑', done: '🥳', partial: '😅', failed: '😵' };
+  const $ = (id) => document.getElementById(id);
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const text = (value) => (value === null || value === undefined ? '' : String(value));
+
+  function el(tag, className, content) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (content !== undefined) node.textContent = content;
+    return node;
+  }
+
+  function span(ms) {
+    if (!Number.isFinite(ms)) return '';
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  }
+
+  const timers = [];
+  let last = '';
+  let wasDone = null;
+
+  function render(data) {
+    const tasks = list(data.tasks);
+    const boss = data.boss || {};
+    $('title').textContent = document.title = text(data.title) || 'Orchestrator';
+    $('boss').textContent = BOSS[data.state] || '👑';
+    $('doing').textContent = [text(boss.model), text(boss.doing)].filter(Boolean).join(' · ');
+
+    const done = tasks.filter((task) => task.state === 'done').length;
+    $('fill').style.width = tasks.length ? `${(done / tasks.length) * 100}%` : '0';
+    $('count').textContent = `${done} of ${tasks.length} accepted`;
+
+    timers.length = 0;
+    $('tasks').replaceChildren(...tasks.map((task, index) => {
+      const state = Object.hasOwn(LABELS, task.state) ? task.state : 'queued';
+      const active = ['working', 'reviewing', 'fixing'].includes(state);
+      const card = el('article', `task ${state}${active ? ' active' : ''}`);
+      const pet = el('div', 'pet', PETS[index % PETS.length]);
+      pet.setAttribute('aria-hidden', 'true');
+
+      const what = el('div', 'what');
+      what.append(el('div', 'name', `${text(task.id)} ${text(task.title)}`));
+      const line = el('div', 'state', LABELS[state]);
+      const start = Date.parse(task.startedAt);
+      const end = Date.parse(task.endedAt);
+      if (Number.isFinite(start)) {
+        const clock = el('span', '', '');
+        line.append(clock);
+        timers.push({ clock, start, end, active });
+      }
+      what.append(line);
+
+      const who = [text(task.worker), text(task.model)].filter(Boolean);
+      if (Number(task.round) > 1) who.push(`round ${task.round}`);
+      const after = list(task.after);
+      if (state === 'queued' && after.length) who.push(`after ${after.join(', ')}`);
+      if (who.length) what.append(el('div', 'soft', who.join(' · ')));
+      if (task.note) what.append(el('div', 'soft', text(task.note)));
+      card.append(pet, what);
+      return card;
+    }));
+
+    const events = list(data.events).slice(-30).reverse();
+    $('log').hidden = !events.length;
+    $('events').replaceChildren(...events.map((event) => {
+      const item = el('li');
+      const at = new Date(event.at);
+      const time = Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      item.append(el('time', '', time), el('span', '', text(event.text)));
+      return item;
+    }));
+
+    // Celebrate only when the run finishes while the board is open.
+    const isDone = data.state === 'done';
+    if (isDone && wasDone === false) party();
+    wasDone = isDone;
+  }
+
+  function party() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (let i = 0; i < 40; i++) {
+      const bit = el('div', 'confetti', ['🎉', '✨', '🎊', '💛', '⭐'][i % 5]);
+      bit.style.left = `${Math.random() * 96}vw`;
+      bit.style.setProperty('--t', `${2 + Math.random() * 2.5}s`);
+      bit.addEventListener('animationend', () => bit.remove());
+      document.body.append(bit);
+    }
+  }
+
+  function tick() {
+    const now = Date.now();
+    for (const { clock, start, end, active } of timers) {
+      const until = Number.isFinite(end) ? end : active ? now : NaN;
+      const value = span(until - start);
+      clock.textContent = value ? ` · ${value}` : '';
+    }
+    const data = window.ORCHESTRATOR;
+    const updated = Date.parse(data && data.updatedAt);
+    $('fresh').textContent = Number.isFinite(updated) ? `updated ${span(now - updated)} ago` : '';
+  }
+
+  // A script tag also works from file://, where fetch does not.
+  function poll() {
+    const script = document.createElement('script');
+    script.src = `status.js?t=${Date.now()}`;
+    const next = () => {
+      script.remove();
+      const data = window.ORCHESTRATOR;
+      if (data && typeof data === 'object') {
+        const now = JSON.stringify(data);
+        if (now !== last) {
+          last = now;
+          render(data);
+          tick();
+        }
+      }
+      setTimeout(poll, 2000);
+    };
+    script.onload = next;
+    script.onerror = next;
+    document.head.append(script);
+  }
+
+  setInterval(tick, 1000);
+  poll();
+</script>
+</body>
+</html>
