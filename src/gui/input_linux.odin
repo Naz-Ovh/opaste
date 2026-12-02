@@ -1,12 +1,12 @@
 package gui
 
-import "popup"
 import "../wayland"
 import "../xkb"
 import "base:runtime"
 import "core:strings"
 import "core:sys/linux"
 import "core:unicode/utf8"
+import "popup"
 
 // Converts XKB modifiers to the popup's modifier set.
 modifiers_for :: proc(mods: xkb.Modifiers) -> popup.Modifiers {
@@ -32,6 +32,7 @@ translate :: proc(
 	sym: u32,
 	mods: popup.Modifiers,
 	text: string,
+	name: string,
 	sym_rune: rune,
 	allocator := context.allocator,
 ) -> (
@@ -41,11 +42,21 @@ translate :: proc(
 	event = popup.Key_Event {
 		mods = mods,
 	}
+	event.name = strings.clone(name, allocator) or_return
+	defer if err != nil {
+		delete(event.name, allocator)
+	}
 	switch sym {
 	case xkb.KEY_UP:
 		event.key = .Up
 	case xkb.KEY_DOWN:
 		event.key = .Down
+	case xkb.KEY_LEFT:
+		event.key = .Left
+	case xkb.KEY_RIGHT:
+		event.key = .Right
+	case xkb.KEY_TAB, xkb.KEY_ISO_LEFT_TAB:
+		event.key = .Tab
 	case xkb.KEY_PAGE_UP:
 		event.key = .Page_Up
 	case xkb.KEY_PAGE_DOWN:
@@ -102,11 +113,13 @@ set_repeat :: proc(w: ^Window, enabled: bool) -> Error {
 emit_key :: proc(w: ^Window, code: u32, events: ^[dynamic]Event) -> (sym: u32, err: Error) {
 	buf: [128]byte
 	text: string
+	name_buf: [64]byte
 	sym, text = xkb.key(&w.xkb, code, buf[:])
 	event, e := translate(
 		sym,
 		modifiers_for(xkb.modifiers(&w.xkb)),
 		text,
+		xkb.keysym_name(&w.xkb, sym, name_buf[:]),
 		xkb.keysym_rune(&w.xkb, sym),
 		context.temp_allocator,
 	)
@@ -275,12 +288,36 @@ pointer_event :: proc(w: ^Window, ev: ^wayland.Event, events: ^[dynamic]Event) -
 			wayland.put_uint(&m, CURSOR_SHAPE_DEFAULT)
 			wayland.send(&w.conn, &m) or_return
 		}
+		coalesced := false
+		if len(events^) > 0 {
+			_, is_motion := events^[len(events^) - 1].(Pointer_Motion)
+			if is_motion {
+				events^[len(events^) - 1] = Pointer_Motion{w.pointer_x, w.pointer_y}
+				coalesced = true
+			}
+		}
+		if !coalesced {
+			append(events, Pointer_Motion{w.pointer_x, w.pointer_y}) or_return
+		}
+	case WL_POINTER_EVENT_LEAVE:
+		append(events, Pointer_Leave{}) or_return
 	case WL_POINTER_EVENT_MOTION:
 		_ = arg_uint(ev) or_return
 		x := arg_int(ev) or_return
 		y := arg_int(ev) or_return
 		w.pointer_x = x >> 8
 		w.pointer_y = y >> 8
+		coalesced := false
+		if len(events^) > 0 {
+			_, is_motion := events^[len(events^) - 1].(Pointer_Motion)
+			if is_motion {
+				events^[len(events^) - 1] = Pointer_Motion{w.pointer_x, w.pointer_y}
+				coalesced = true
+			}
+		}
+		if !coalesced {
+			append(events, Pointer_Motion{w.pointer_x, w.pointer_y}) or_return
+		}
 	case WL_POINTER_EVENT_BUTTON:
 		serial := arg_uint(ev) or_return
 		_ = arg_uint(ev) or_return

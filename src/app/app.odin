@@ -52,7 +52,9 @@ handle_command :: proc(a: ^App, kind: ipc.Command_Kind) -> (reply_status: bool) 
 	     .Popup_Pin,
 	     .Popup_Delete,
 	     .Popup_Hidden,
-	     .Popup_Reload:
+	     .Popup_Reload,
+	     .Popup_Settings,
+	     .Popup_Ready:
 	}
 	return false
 }
@@ -67,7 +69,7 @@ push_event :: proc(
 	ok: bool,
 ) {
 	switch push.mime {
-	case "text/plain;charset=utf-8", "UTF8_STRING", "text/plain":
+	case "text/uri-list", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain":
 		return platform.Text_Copied{mime = push.mime, text = string(push.data)}, true
 	case "image/png":
 		return platform.Blob_Copied {
@@ -89,7 +91,11 @@ handle_clipboard :: proc(a: ^App, ev: platform.Clipboard_Event, timestamp: i64) 
 		if !a.history {
 			return nil
 		}
-		_, push_err = store.push_text(&a.store, event.text, timestamp)
+		if event.mime == "text/uri-list" {
+			_, push_err = store.push_files(&a.store, event.text, timestamp)
+		} else {
+			_, push_err = store.push_text(&a.store, event.text, timestamp)
+		}
 	case platform.Blob_Copied:
 		if !a.history {
 			return nil

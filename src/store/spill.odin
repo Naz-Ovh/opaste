@@ -28,13 +28,13 @@ push_reader :: proc(
 	if n == 0 {
 		return {}, .Empty_Payload
 	}
-	if kind == .Text && at_end && n <= INLINE_MAX {
-		return push_text(s, string(buf[:n]), timestamp)
+	if (kind == .Text || kind == .Files) && at_end && n <= INLINE_MAX {
+		return push_inline(s, kind, string(buf[:n]), timestamp)
 	}
 
 	preview_buf: [PREVIEW_MAX]u8
 	preview_len := 0
-	if kind == .Text {
+	if kind == .Text || kind == .Files {
 		preview_len = copy(preview_buf[:], preview_of(string(buf[:n])))
 	}
 

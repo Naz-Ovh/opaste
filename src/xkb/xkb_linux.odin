@@ -34,6 +34,7 @@ Api :: struct {
 	xkb_state_key_get_utf8:       proc "c" (_: rawptr, _: u32, _: rawptr, _: c.size_t) -> c.int,
 	xkb_state_mod_name_is_active: proc "c" (_: rawptr, _: cstring, _: u32) -> c.int,
 	xkb_keysym_to_utf32:          proc "c" (_: u32) -> u32,
+	xkb_keysym_get_name:          proc "c" (_: u32, _: rawptr, _: c.size_t) -> c.int,
 }
 // Names used to compile a keymap from installed layout data.
 Rule_Names :: struct {
@@ -68,6 +69,10 @@ Keyboard :: struct {
 	loaded:             bool,
 }
 
+KEY_LEFT :: 0xff51
+KEY_RIGHT :: 0xff53
+KEY_TAB :: 0xff09
+KEY_ISO_LEFT_TAB :: 0xfe20
 KEY_UP :: 0xff52
 KEY_DOWN :: 0xff54
 KEY_PAGE_UP :: 0xff55
@@ -90,7 +95,7 @@ load :: proc(k: ^Keyboard) -> Error {
 	if count < 0 {
 		return Xkb_Error.Library_Missing
 	}
-	if count != 13 ||
+	if count != 14 ||
 	   k.api.xkb_context_new == nil ||
 	   k.api.xkb_context_unref == nil ||
 	   k.api.xkb_keymap_new_from_buffer == nil ||
@@ -103,7 +108,8 @@ load :: proc(k: ^Keyboard) -> Error {
 	   k.api.xkb_state_key_get_one_sym == nil ||
 	   k.api.xkb_state_key_get_utf8 == nil ||
 	   k.api.xkb_state_mod_name_is_active == nil ||
-	   k.api.xkb_keysym_to_utf32 == nil {
+	   k.api.xkb_keysym_to_utf32 == nil ||
+	   k.api.xkb_keysym_get_name == nil {
 		_ = dynlib.unload_library(k.api.__handle)
 		k^ = {}
 		return Xkb_Error.Symbol_Missing
@@ -236,4 +242,16 @@ unload :: proc(k: ^Keyboard) {
 		_ = dynlib.unload_library(k.api.__handle)
 	}
 	k^ = {}
+}
+
+// Returns the keysym name backed by the supplied buffer.
+keysym_name :: proc(k: ^Keyboard, sym: u32, buf: []byte) -> string {
+	if !k.loaded {
+		return ""
+	}
+	n := k.api.xkb_keysym_get_name(sym, raw_data(buf), c.size_t(len(buf)))
+	if n < 0 || int(n) >= len(buf) {
+		return ""
+	}
+	return string(buf[:int(n)])
 }

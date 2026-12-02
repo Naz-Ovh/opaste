@@ -297,9 +297,9 @@ set_pixel_size :: proc(e: ^Engine, px: i32) -> Error {
 	if !e.loaded || px <= 0 {
 		return Text_Error.Face_Failed
 	}
-	clear(&e.cache)
-	clear(&e.gray)
-	clear(&e.color_pixels)
+	if px == e.px {
+		return nil
+	}
 	e.px = px
 	for &font in e.fonts {
 		if font.opened {

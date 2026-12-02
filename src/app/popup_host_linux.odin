@@ -1,5 +1,6 @@
 package app
 
+import "../config"
 import "../ipc"
 import "../store"
 import "core:fmt"
@@ -17,6 +18,7 @@ Popup_Process :: struct {
 	channel: linux.Fd,
 	input:   Popup_Channel,
 	used:    bool,
+	ready:   bool,
 	copied:  bool,
 }
 
@@ -236,6 +238,8 @@ popup_host_event :: proc(d: ^Daemon, fd: linux.Fd) -> bool {
 			return true
 		}
 		#partial switch header.kind {
+		case .Popup_Ready:
+			child.ready = true
 		case .Popup_Copied, .Popup_Pin, .Popup_Delete:
 			popup_host_action(d, header.kind, payload)
 			if !child.used {
@@ -244,6 +248,26 @@ popup_host_event :: proc(d: ^Daemon, fd: linux.Fd) -> bool {
 			if header.kind == .Popup_Copied {
 				child.copied = true
 			}
+		case .Popup_Settings:
+			settings := load_popup_settings()
+			if config.history_limit(settings) != config.history_limit(d.settings) {
+				if err := store.set_max_items(&d.app.store, config.history_limit(settings));
+				   err != nil {
+					fmt.eprintfln("opaste: history limit: %v", err)
+				} else {
+					if save_err := store.save_index(&d.app.store, d.app.index_path); save_err != nil {
+						fmt.eprintfln("opaste: history: %v", save_err)
+					}
+					popup_host_reload(d)
+				}
+			}
+			if config.hotkey(&settings) != config.hotkey(&d.settings) && on_gnome() {
+				message, bound := gnome_shortcut_bind(config.hotkey(&settings))
+				if !bound {
+					fmt.eprintfln("opaste: shortcut: %s", message)
+				}
+			}
+			d.settings = settings
 		case .Popup_Hidden:
 			d.app.popup_visible = false
 			if !child.copied {

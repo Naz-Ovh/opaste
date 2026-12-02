@@ -6,11 +6,15 @@ import "core:unicode/utf8"
 
 // Maximum search query size in bytes.
 QUERY_MAX :: 256
+// Maximum accelerator storage size in bytes.
+HOTKEY_MAX :: 64
 // Keyboard commands understood by the popup.
 Key :: enum u8 {
 	None,
 	Up,
 	Down,
+	Left,
+	Right,
 	Page_Up,
 	Page_Down,
 	Home,
@@ -19,6 +23,7 @@ Key :: enum u8 {
 	Escape,
 	Backspace,
 	Delete,
+	Tab,
 }
 // Keyboard modifiers understood by the popup.
 Modifier :: enum u8 {
@@ -29,11 +34,35 @@ Modifier :: enum u8 {
 }
 // Active keyboard modifiers.
 Modifiers :: bit_set[Modifier;u8]
-// A key command or its unmodified typed text.
+// A key command, typed text, and keysym name.
 Key_Event :: struct {
 	key:  Key,
 	mods: Modifiers,
 	text: string,
+	name: string,
+}
+// Current popup screen.
+Screen :: enum u8 {
+	List,
+	Settings,
+}
+// Keyboard focus on the list screen.
+Focus :: enum u8 {
+	List,
+	Delete,
+	Settings_Button,
+}
+// Keyboard focus on the settings screen.
+Setting :: enum u8 {
+	Back,
+	Theme,
+	Limit,
+	Hotkey,
+	Reset,
+}
+// A contiguous run of results.
+Page :: struct {
+	start, count: int,
 }
 // Requests a redraw.
 Redraw :: struct {}
@@ -51,6 +80,20 @@ Delete :: struct {
 Toggle_Pin :: struct {
 	handle: store.Clip_Handle,
 }
+// Requests changing the theme.
+Set_Theme :: struct {
+	theme: int,
+}
+// Requests changing the history limit.
+Set_Limit :: struct {
+	index: int,
+}
+// Requests changing the accelerator; the string borrows popup storage.
+Set_Hotkey :: struct {
+	accel: string,
+}
+// Requests restoring the default accelerator.
+Reset_Hotkey :: struct {}
 // An action for the popup's caller; nil means no action.
 Action :: union {
 	Redraw,
@@ -58,16 +101,33 @@ Action :: union {
 	Close,
 	Delete,
 	Toggle_Pin,
+	Set_Theme,
+	Set_Limit,
+	Set_Hotkey,
+	Reset_Hotkey,
 }
 // Owned popup state; its zero value is closed.
 Popup :: struct {
-	allocator:    runtime.Allocator,
-	query_buf:    [QUERY_MAX]byte,
-	query_len:    int,
-	results:      []store.Clip_Handle,
-	selected:     int,
-	top:          int,
-	visible_rows: int,
+	// Allocator and search results.
+	allocator:                runtime.Allocator,
+	query_buf:                [QUERY_MAX]byte,
+	query_len:                int,
+	results:                  []store.Clip_Handle,
+	selected:                 int,
+	// Pagination and list focus.
+	pages:                    [dynamic]Page,
+	page:                     int,
+	page_height:              i32,
+	screen:                   Screen,
+	focus:                    Focus,
+	// Settings values and keyboard focus.
+	setting:                  Setting,
+	theme, theme_count:       int,
+	limit_index, limit_count: int,
+	hotkey_buf:               [HOTKEY_MAX]byte,
+	hotkey_len:               int,
+	recording:                bool,
+	needs_modifier:           bool,
 }
 
 // Opens a popup with all history entries.
@@ -79,6 +139,7 @@ open :: proc(
 ) -> runtime.Allocator_Error {
 	p^ = {}
 	p.allocator = allocator
+	p.pages = make([dynamic]Page, allocator)
 	p.results = store.filter(s, "", allocator) or_return
 	return nil
 }
@@ -88,18 +149,13 @@ close :: proc(p: ^Popup) {
 	if p.results != nil {
 		delete(p.results, p.allocator)
 	}
+	delete(p.pages)
 	p^ = {}
 }
 
 // Returns the current query as a borrowed string.
 query :: proc(p: ^Popup) -> string {
 	return string(p.query_buf[:p.query_len])
-}
-
-// Returns the currently visible result handles.
-visible :: proc(p: ^Popup) -> []store.Clip_Handle {
-	start := clamp(p.top, 0, len(p.results))
-	return p.results[start:min(start + max(p.visible_rows, 1), len(p.results))]
 }
 
 // Returns the selected handle, if any.
@@ -110,24 +166,6 @@ selected_handle :: proc(p: ^Popup) -> (store.Clip_Handle, bool) {
 	return p.results[p.selected], true
 }
 
-// Keeps the selected row within the viewport.
-@(private)
-keep_in_view :: proc(p: ^Popup) {
-	rows := max(p.visible_rows, 1)
-	if p.selected < p.top {
-		p.top = p.selected
-	} else if p.selected >= p.top + rows {
-		p.top = p.selected - rows + 1
-	}
-	p.top = max(p.top, 0)
-}
-
-// Sets the viewport height and reveals the selected row.
-set_visible_rows :: proc(p: ^Popup, rows: int) {
-	p.visible_rows = max(rows, 1)
-	keep_in_view(p)
-}
-
 // Replaces the result list for the current query.
 @(private, require_results)
 refilter :: proc(p: ^Popup, s: ^store.Store) -> runtime.Allocator_Error {
@@ -135,7 +173,6 @@ refilter :: proc(p: ^Popup, s: ^store.Store) -> runtime.Allocator_Error {
 	delete(p.results, p.allocator)
 	p.results = results
 	p.selected = clamp(p.selected, 0, max(len(results) - 1, 0))
-	keep_in_view(p)
 	return nil
 }
 
@@ -149,103 +186,99 @@ handle_key :: proc(
 	action: Action,
 	err: store.Error,
 ) {
-	if ev.key != .None {
-		switch ev.key {
-		case .None:
-		case .Escape:
-			return Close{}, nil
-		case .Enter:
+	if p.screen == .Settings {
+		return settings_key(p, ev), nil
+	}
+	switch ev.key {
+	case .Up:
+		return move_selection(p, -1), nil
+	case .Down:
+		return move_selection(p, 1), nil
+	case .Left, .Page_Up:
+		return pick_page(p, p.page - 1), nil
+	case .Right, .Page_Down:
+		return pick_page(p, p.page + 1), nil
+	case .Home, .End:
+		if len(p.pages) > 0 && p.pages[p.page].count > 0 {
+			page := p.pages[p.page]
+			selected := page.start
+			if ev.key == .End {
+				selected += page.count - 1
+			}
+			return move_selection(p, selected - p.selected), nil
+		}
+	case .Tab:
+		delta := 1
+		if .Shift in ev.mods {
+			delta = -1
+		}
+		p.focus = Focus((int(p.focus) + delta + 3) % 3)
+		return Redraw{}, nil
+	case .Enter:
+		switch p.focus {
+		case .List:
 			if h, ok := selected_handle(p); ok {
 				return Copy{h}, nil
 			}
-		case .Up, .Down, .Page_Up, .Page_Down, .Home, .End:
-			if len(p.results) == 0 {
-				return nil, nil
-			}
-			selected := p.selected
-			#partial switch ev.key {
-			case .Up:
-				selected -= 1
-			case .Down:
-				selected += 1
-			case .Page_Up:
-				selected -= max(p.visible_rows, 1)
-			case .Page_Down:
-				selected += max(p.visible_rows, 1)
-			case .Home:
-				selected = 0
-			case .End:
-				selected = len(p.results) - 1
-			case:
-			}
-			selected = clamp(selected, 0, len(p.results) - 1)
-			if selected != p.selected {
-				p.selected = selected
-				keep_in_view(p)
-				return Redraw{}, nil
-			}
-		case .Backspace:
-			if p.query_len == 0 {
-				return nil, nil
-			}
-			if .Ctrl in ev.mods {
-				p.query_len = 0
-			} else {
-				_, size := utf8.decode_last_rune_in_string(query(p))
-				p.query_len -= size
-			}
-			refilter(p, s) or_return
-			return Redraw{}, nil
 		case .Delete:
 			if h, ok := selected_handle(p); ok {
 				return Delete{h}, nil
 			}
+		case .Settings_Button:
+			return open_settings(p), nil
 		}
-		return nil, nil
-	}
-	if .Ctrl in ev.mods && (ev.text == "p" || ev.text == "P") {
+	case .Delete:
 		if h, ok := selected_handle(p); ok {
-			return Toggle_Pin{h}, nil
+			return Delete{h}, nil
 		}
-		return nil, nil
-	}
-	if .Ctrl in ev.mods ||
-	   .Alt in ev.mods ||
-	   .Super in ev.mods ||
-	   len(ev.text) == 0 ||
-	   len(ev.text) > QUERY_MAX - p.query_len {
-		return nil, nil
-	}
-	for b in transmute([]u8)ev.text {
-		if b < 0x20 || b == 0x7f {
+	case .Escape:
+		if p.query_len == 0 {
+			return Close{}, nil
+		}
+		p.query_len = 0
+		refilter(p, s) or_return
+		p.selected, p.page = 0, 0
+		return Redraw{}, nil
+	case .Backspace:
+		p.focus = .List
+		if p.query_len == 0 {
 			return nil, nil
 		}
+		if .Ctrl in ev.mods {
+			p.query_len = 0
+		} else {
+			_, size := utf8.decode_last_rune_in_string(query(p))
+			p.query_len -= size
+		}
+		refilter(p, s) or_return
+		p.selected, p.page = 0, 0
+		return Redraw{}, nil
+	case .None:
+		if .Ctrl in ev.mods && (ev.text == "p" || ev.text == "P") {
+			if h, ok := selected_handle(p); ok {
+				return Toggle_Pin{h}, nil
+			}
+			return nil, nil
+		}
+		if .Ctrl in ev.mods ||
+		   .Alt in ev.mods ||
+		   .Super in ev.mods ||
+		   len(ev.text) == 0 ||
+		   len(ev.text) > QUERY_MAX - p.query_len {
+			return nil, nil
+		}
+		for b in transmute([]u8)ev.text {
+			if b < 0x20 || b == 0x7f {
+				return nil, nil
+			}
+		}
+		copy(p.query_buf[p.query_len:], transmute([]u8)ev.text)
+		p.query_len += len(ev.text)
+		refilter(p, s) or_return
+		p.selected, p.page, p.focus = 0, 0, .List
+		return Redraw{}, nil
 	}
-	copy(p.query_buf[p.query_len:], transmute([]u8)ev.text)
-	p.query_len += len(ev.text)
-	refilter(p, s) or_return
-	p.selected = 0
-	p.top = 0
-	return Redraw{}, nil
-}
-
-// Selects and copies a visible row.
-click_row :: proc(p: ^Popup, row: int) -> Action {
-	if row < 0 || row >= len(visible(p)) {
-		return nil
-	}
-	p.selected = p.top + row
-	return Copy{p.results[p.selected]}
-}
-
-// Scrolls the viewport without changing selection.
-scroll :: proc(p: ^Popup, rows: int) -> Action {
-	top := clamp(p.top + rows, 0, max(0, len(p.results) - max(p.visible_rows, 1)))
-	if top == p.top {
-		return nil
-	}
-	p.top = top
-	return Redraw{}
+	return nil, nil
 }
 
 // Refreshes results after the history changes.

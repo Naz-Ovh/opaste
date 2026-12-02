@@ -281,6 +281,10 @@ ZWLR_LAYER_SURFACE_V1_EVENT_CONFIGURE :: 0
 // zwlr_layer_surface_v1 event opcode.
 ZWLR_LAYER_SURFACE_V1_EVENT_CLOSED :: 1
 
+// Top layer surface anchor.
+LAYER_ANCHOR_TOP :: 1
+// Bottom layer surface anchor.
+LAYER_ANCHOR_BOTTOM :: 2
 // Overlay layer value.
 LAYER_OVERLAY :: 3
 // Exclusive keyboard interactivity value.

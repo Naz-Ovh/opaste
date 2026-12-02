@@ -28,6 +28,10 @@ Command_Kind :: enum u8 {
 	Popup_Delete   = 10,
 	Popup_Hidden   = 11,
 	Popup_Reload   = 12,
+	// The popup saved new settings.
+	Popup_Settings = 13,
+	// The popup submitted its first frame.
+	Popup_Ready    = 14,
 }
 
 // Transport-specific failures.
@@ -86,7 +90,7 @@ validate_header :: proc(header: Header) -> Frame_Error {
 		if header.payload_len > MAX_TOKEN {
 			return .Bad_Payload_Length
 		}
-	case .Show, .Hide, .Quit, .Status, .Popup_Hidden, .Popup_Reload:
+	case .Show, .Hide, .Quit, .Status, .Popup_Hidden, .Popup_Reload, .Popup_Settings, .Popup_Ready:
 		if header.payload_len != 0 {
 			return .Bad_Payload_Length
 		}
@@ -137,7 +141,7 @@ decode_header :: proc(buf: []byte) -> (header: Header, err: Frame_Error) {
 	if len(buf) < HEADER_SIZE {
 		return {}, .Truncated
 	}
-	if buf[0] < 1 || buf[0] > 12 {
+	if buf[0] < 1 || buf[0] > u8(max(Command_Kind)) {
 		return {}, .Unknown_Kind
 	}
 	header.kind = Command_Kind(buf[0])

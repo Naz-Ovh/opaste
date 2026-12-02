@@ -1,0 +1,164 @@
+package app
+
+import "../config"
+import "../render"
+
+// Palette contains the colors used by popup controls.
+Palette :: struct {
+	panel,
+	field,
+	row,
+	line,
+	border,
+	text,
+	muted,
+	soft,
+	accent,
+	on_accent,
+	pin,
+	folder,
+	danger,
+	danger_bg,
+	danger_line,
+	warn,
+	warn_bg,
+	thumb,
+	thumb_line,
+	thumb_icon,
+	video,
+	play,
+	selected: render.Color,
+}
+
+// Mixes two RGB colors using an integer percentage.
+@(private)
+mix :: proc(a, b: [3]u8, percent_a: int) -> [3]u8 {
+	result: [3]u8
+	for i in 0 ..< 3 {
+		result[i] = u8((int(a[i]) * percent_a + int(b[i]) * (100 - percent_a) + 50) / 100)
+	}
+	return result
+}
+
+// Returns the opaque color for an RGB triple.
+@(private)
+palette_color :: proc(rgb: [3]u8) -> render.Color {
+	return render.rgba(rgb[0], rgb[1], rgb[2], 255)
+}
+
+// Returns the popup palette for a configured theme.
+@(private)
+palette :: proc(theme: config.Theme) -> Palette {
+	colors := [17][3]u8 {
+		{0x1c, 0x1c, 0x1f},
+		{0x26, 0x26, 0x2a},
+		{0x22, 0x22, 0x26},
+		{0x3a, 0x3a, 0x40},
+		{0x33, 0x33, 0x38},
+		{0xec, 0xec, 0xf0},
+		{0x8b, 0x8b, 0x93},
+		{0xc4, 0xc4, 0xcc},
+		{0x35, 0x84, 0xe4},
+		{0xff, 0xff, 0xff},
+		{0xf0, 0xb3, 0x5a},
+		{0xe8, 0xc2, 0x6a},
+		{0xff, 0x7b, 0x84},
+		{0x3a, 0x25, 0x26},
+		{0xc0, 0x1c, 0x28},
+		{0xf0, 0xb3, 0x5a},
+		{0x3a, 0x2f, 0x1c},
+	}
+	switch theme {
+	case .Adwaita:
+	case .Graphite:
+		colors[0] = {0x1a, 0x1a, 0x1a}
+		colors[1] = {0x23, 0x23, 0x23}
+		colors[2] = {0x1f, 0x1f, 0x1f}
+		colors[3] = {0x36, 0x36, 0x36}
+		colors[4] = {0x2e, 0x2e, 0x2e}
+		colors[5] = {0xee, 0xee, 0xee}
+		colors[6] = {0x8d, 0x8d, 0x8d}
+		colors[7] = {0xc8, 0xc8, 0xc8}
+		colors[8] = {0xe5, 0xa5, 0x0a}
+		colors[9] = {0x1a, 0x14, 0x00}
+	case .Frost:
+		colors[0] = {0x22, 0x28, 0x31}
+		colors[1] = {0x2b, 0x32, 0x3d}
+		colors[2] = {0x26, 0x2d, 0x37}
+		colors[3] = {0x3b, 0x44, 0x52}
+		colors[4] = {0x34, 0x3c, 0x48}
+		colors[5] = {0xe6, 0xeb, 0xf2}
+		colors[6] = {0x8f, 0x9a, 0xab}
+		colors[7] = {0xc3, 0xcc, 0xd8}
+		colors[8] = {0x7a, 0xb8, 0xd9}
+		colors[9] = {0x0f, 0x1c, 0x24}
+	case .Mint:
+		colors[0] = {0x18, 0x20, 0x1c}
+		colors[1] = {0x1f, 0x29, 0x24}
+		colors[2] = {0x1c, 0x25, 0x20}
+		colors[3] = {0x33, 0x41, 0x3a}
+		colors[4] = {0x2b, 0x37, 0x31}
+		colors[5] = {0xe8, 0xf0, 0xec}
+		colors[6] = {0x86, 0x97, 0x8e}
+		colors[7] = {0xc2, 0xd0, 0xc8}
+		colors[8] = {0x2e, 0xc2, 0x7e}
+		colors[9] = {0x06, 0x17, 0x0e}
+	case .Dusk:
+		colors[0] = {0x1f, 0x1a, 0x22}
+		colors[1] = {0x29, 0x23, 0x2d}
+		colors[2] = {0x24, 0x1e, 0x28}
+		colors[3] = {0x3d, 0x34, 0x42}
+		colors[4] = {0x35, 0x2d, 0x3a}
+		colors[5] = {0xf0, 0xe9, 0xf2}
+		colors[6] = {0x9a, 0x8e, 0xa0}
+		colors[7] = {0xd0, 0xc4, 0xd5}
+		colors[8] = {0xe2, 0x7a, 0x9b}
+		colors[9] = {0x24, 0x06, 0x0f}
+	case .Light:
+		colors[0] = {0xfa, 0xfa, 0xfb}
+		colors[1] = {0xff, 0xff, 0xff}
+		colors[2] = {0xf1, 0xf1, 0xf4}
+		colors[3] = {0xd4, 0xd4, 0xda}
+		colors[4] = {0xcf, 0xcf, 0xd6}
+		colors[5] = {0x1e, 0x1e, 0x22}
+		colors[6] = {0x63, 0x63, 0x6c}
+		colors[7] = {0x44, 0x44, 0x4b}
+		colors[8] = {0x1c, 0x71, 0xd8}
+		colors[9] = {0xff, 0xff, 0xff}
+		colors[10] = {0xc6, 0x6b, 0x00}
+		colors[11] = {0xb5, 0x7a, 0x00}
+		colors[12] = {0xc0, 0x1c, 0x28}
+		colors[13] = {0xfb, 0xe3, 0xe5}
+		colors[14] = {0xc0, 0x1c, 0x28}
+		colors[15] = {0x8f, 0x55, 0x00}
+		colors[16] = {0xfb, 0xec, 0xcc}
+	}
+	result: Palette
+	result.panel = palette_color(colors[0])
+	result.field = palette_color(colors[1])
+	result.row = palette_color(colors[2])
+	result.line = palette_color(colors[3])
+	result.border = palette_color(colors[4])
+	result.text = palette_color(colors[5])
+	result.muted = palette_color(colors[6])
+	result.soft = palette_color(colors[7])
+	result.accent = palette_color(colors[8])
+	result.on_accent = palette_color(colors[9])
+	result.pin = palette_color(colors[10])
+	result.folder = palette_color(colors[11])
+	result.danger = palette_color(colors[12])
+	result.danger_bg = palette_color(colors[13])
+	result.danger_line = palette_color(colors[14])
+	result.warn = palette_color(colors[15])
+	result.warn_bg = palette_color(colors[16])
+	result.thumb = palette_color(mix(colors[8], colors[1], 16))
+	result.thumb_line = palette_color(mix(colors[8], colors[3], 22))
+	result.thumb_icon = palette_color(mix(colors[8], colors[5], 45))
+	result.video = palette_color(mix({0, 0, 0}, colors[1], 35))
+	if theme == .Light {
+		result.video = palette_color({0x2b, 0x30, 0x38})
+	}
+	result.play = palette_color({0xe6, 0xea, 0xf0})
+	result.selected = palette_color(mix(colors[8], colors[0], 20))
+	return result
+}

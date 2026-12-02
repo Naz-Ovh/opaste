@@ -61,6 +61,7 @@ Control_Protocol :: enum u8 {
 
 // Recognized selection MIME types.
 Mime_Kind :: enum u8 {
+	Uri_List,
 	Text_Utf8,
 	Utf8_String,
 	Text,
@@ -74,6 +75,7 @@ Mime_Set :: bit_set[Mime_Kind;u8]
 
 // Wire names for recognized MIME types.
 MIME_NAMES :: [Mime_Kind]string {
+	.Uri_List    = "text/uri-list",
 	.Text_Utf8   = "text/plain;charset=utf-8",
 	.Utf8_String = "UTF8_STRING",
 	.Text        = "text/plain",
@@ -96,7 +98,7 @@ mime_kind :: proc(mime: string) -> (Mime_Kind, bool) {
 // Selects the highest-priority supported selection type.
 @(private, require_results)
 preferred_mime :: proc(mimes: Mime_Set) -> (Mime_Kind, bool) {
-	for kind in ([4]Mime_Kind{.Text_Utf8, .Utf8_String, .Text, .Png}) {
+	for kind in ([5]Mime_Kind{.Uri_List, .Text_Utf8, .Utf8_String, .Text, .Png}) {
 		if kind in mimes {
 			return kind, true
 		}

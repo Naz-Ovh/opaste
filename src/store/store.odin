@@ -11,8 +11,8 @@ import "core:unicode/utf8"
 
 // Largest text payload kept in RAM; bigger payloads spill to disk.
 INLINE_MAX :: 8 * 1024
-// Most entries kept before the oldest unpinned entry is evicted.
-MAX_ITEMS :: 200
+// Default most entries kept before eviction.
+DEFAULT_MAX_ITEMS :: 500
 // Longest preview kept per entry, in bytes.
 PREVIEW_MAX :: 256
 // Largest payload accepted for disk spill.
@@ -25,8 +25,9 @@ Clip_Handle :: distinct hm.Handle32
 
 // Content type of an entry.
 Clip_Kind :: enum u8 {
-	Text,
-	Image,
+	Text,  // Plain text.
+	Image, // An image.
+	Files, // A text/uri-list of copied files or folders.
 }
 
 // Hot per-entry data scanned by search; stored in `Store.meta` at index `handle.idx`.
@@ -74,6 +75,7 @@ Store :: struct {
 	arena:      vmem.Arena,
 	live_bytes: int,
 	dead_bytes: int,
+	max_items:  int, // Most entries kept; 0 means DEFAULT_MAX_ITEMS.
 }
 
 // Prepares an empty store whose spilled blobs live in `blob_dir` (created if missing).
@@ -90,7 +92,7 @@ init :: proc(s: ^Store, blob_dir: string, allocator := context.allocator) -> (er
 	s.blob_dir = strings.clone(blob_dir, allocator) or_return
 	hm.dynamic_init(&s.slots, allocator)
 	s.meta = make_soa(#soa[dynamic]Clip_Meta, allocator) or_return
-	s.order = make([dynamic]Clip_Handle, 0, MAX_ITEMS + 1, allocator) or_return
+	s.order = make([dynamic]Clip_Handle, 0, 64, allocator) or_return
 	return nil
 }
 
@@ -104,9 +106,34 @@ destroy :: proc(s: ^Store) {
 	s^ = {}
 }
 
-// Copies `text` into the store, or moves an identical entry to the front.
+// Returns the configured history limit or its default.
+item_limit :: proc(s: ^Store) -> int {
+	return s.max_items if s.max_items > 0 else DEFAULT_MAX_ITEMS
+}
+
+// Sets the history limit and evicts excess unpinned entries.
+@(require_results)
+set_max_items :: proc(s: ^Store, n: int) -> Error {
+	s.max_items = max(n, 1)
+	evict_over_cap(s) or_return
+	return compact_if_wasteful(s)
+}
+
+// Copies text into the store or promotes an identical entry.
 @(require_results)
 push_text :: proc(s: ^Store, text: string, timestamp: i64) -> (h: Clip_Handle, err: Error) {
+	return push_inline(s, .Text, text, timestamp)
+}
+
+// Copies a URI list into the store or promotes an identical entry.
+@(require_results)
+push_files :: proc(s: ^Store, uri_list: string, timestamp: i64) -> (h: Clip_Handle, err: Error) {
+	return push_inline(s, .Files, uri_list, timestamp)
+}
+
+// Stores an inline payload or promotes an identical entry.
+@(private, require_results)
+push_inline :: proc(s: ^Store, kind: Clip_Kind, text: string, timestamp: i64) -> (h: Clip_Handle, err: Error) {
 	if len(text) == 0 {
 		return {}, .Empty_Payload
 	}
@@ -123,7 +150,7 @@ push_text :: proc(s: ^Store, text: string, timestamp: i64) -> (h: Clip_Handle, e
 		hash      = hash,
 		timestamp = timestamp,
 		size      = u64(len(stored)),
-		kind      = .Text,
+		kind      = kind,
 		preview   = preview_of(stored),
 	}
 	return add_entry(s, meta, stored)
@@ -265,7 +292,7 @@ add_entry :: proc(s: ^Store, meta: Clip_Meta, text: string) -> (h: Clip_Handle, 
 @(private)
 @(require_results)
 evict_over_cap :: proc(s: ^Store) -> Error {
-	for len(s.order) > MAX_ITEMS {
+	for len(s.order) > item_limit(s) {
 		victim: Clip_Handle
 		found := false
 		for i := len(s.order) - 1; i >= 1; i -= 1 {

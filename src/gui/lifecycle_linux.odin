@@ -17,12 +17,13 @@ create_role :: proc(w: ^Window, cfg: Config) -> Error {
 		wayland.put_uint(&m, LAYER_OVERLAY)
 		wayland.put_string(&m, "opaste")
 		wayland.send(&w.conn, &m) or_return
+		request_uint(w, w.role, ZWLR_LAYER_SURFACE_V1_REQUEST_SET_ANCHOR, LAYER_ANCHOR_TOP | LAYER_ANCHOR_BOTTOM) or_return
 		request_pair(
 			w,
 			w.role,
 			ZWLR_LAYER_SURFACE_V1_REQUEST_SET_SIZE,
 			cfg.width,
-			cfg.height,
+			0,
 		) or_return
 		request_uint(
 			w,
@@ -158,8 +159,7 @@ close :: proc(w: ^Window) {
 		}
 		_ = wayland.flush(&w.conn)
 	}
-	delete(w.owned)
-	delete(w.owned_mime, w.allocator)
+	free_offers(w)
 	if w.epoll_open {
 		_ = linux.close(w.epoll_fd)
 	}
@@ -198,4 +198,45 @@ activate :: proc(w: ^Window, token: string) -> Error {
 	wayland.put_object(&m, w.surface)
 	wayland.send(&w.conn, &m) or_return
 	return wayland.flush(&w.conn)
+}
+
+// Returns the compositor's logical usable screen bounds, when known.
+screen_bounds :: proc(w: ^Window) -> (width, height: i32) {
+	return w.bounds_width, w.bounds_height
+}
+
+// Resizes the popup; top is the layer-shell distance from the top edge.
+@(require_results)
+resize :: proc(w: ^Window, width, height, top: i32) -> Error {
+	if width == w.requested_width && height == w.requested_height && top == w.requested_top && !w.resize_pending {
+		return nil
+	}
+	if w.layer_shell != 0 {
+		request_uint(w, w.role, ZWLR_LAYER_SURFACE_V1_REQUEST_SET_ANCHOR, LAYER_ANCHOR_TOP) or_return
+		m: wayland.Message
+		wayland.message_begin(&m, w.role, ZWLR_LAYER_SURFACE_V1_REQUEST_SET_MARGIN)
+		wayland.put_int(&m, top)
+		wayland.put_int(&m, 0)
+		wayland.put_int(&m, 0)
+		wayland.put_int(&m, 0)
+		wayland.send(&w.conn, &m) or_return
+		request_pair(w, w.role, ZWLR_LAYER_SURFACE_V1_REQUEST_SET_SIZE, width, height) or_return
+		request_empty(w, w.surface, WL_SURFACE_REQUEST_COMMIT) or_return
+		w.requested_width, w.requested_height, w.requested_top = width, height, top
+		w.resize_pending = true
+		return wayland.flush(&w.conn)
+	}
+	request_pair(w, w.toplevel, XDG_TOPLEVEL_REQUEST_SET_MIN_SIZE, width, height) or_return
+	request_pair(w, w.toplevel, XDG_TOPLEVEL_REQUEST_SET_MAX_SIZE, width, height) or_return
+	w.requested_width, w.requested_height, w.requested_top = width, height, top
+	w.width, w.height = width, height
+	if w.configured {
+		create_buffers(w) or_return
+		if w.frame_pending {
+			w.frame_wanted = true
+		} else {
+			w.queued_frame = true
+		}
+	}
+	return nil
 }

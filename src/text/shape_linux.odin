@@ -4,10 +4,11 @@ import "../render"
 import "core:c"
 import "core:unicode/utf8"
 
-// Glyph_Key identifies a rasterized glyph in one font.
+// Glyph_Key identifies a rasterized glyph by font and pixel size.
 Glyph_Key :: struct {
 	font: int,
 	id:   u32,
+	px:   i32,
 }
 // Glyph describes pixels stored in the engine's flat buffers.
 Glyph :: struct {
@@ -278,7 +279,7 @@ draw_glyph :: proc(
 	shaped: Shaped_Glyph,
 	color: render.Color,
 ) -> Error {
-	g := rasterize(e, {shaped.font, shaped.id}) or_return
+	g := rasterize(e, {shaped.font, shaped.id, e.px}) or_return
 	if g.w == 0 || g.h == 0 {
 		return nil
 	}

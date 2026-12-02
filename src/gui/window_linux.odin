@@ -1,10 +1,10 @@
 package gui
 
-import "popup"
 import "../wayland"
 import "../xkb"
 import "base:runtime"
 import "core:sys/linux"
+import "popup"
 
 // Window lifecycle failures.
 Window_Error :: enum u8 {
@@ -14,6 +14,8 @@ Window_Error :: enum u8 {
 	No_Serial,
 	Configure_Timeout,
 	Closed,
+	// No MIME offers were supplied.
+	No_Offers,
 }
 // A window, transport, keyboard, system, or allocation failure.
 Error :: union #shared_nil {
@@ -32,6 +34,12 @@ Config :: struct {
 Click :: struct {
 	x, y: i32,
 }
+// The pointer moved inside the popup (logical px).
+Pointer_Motion :: struct {
+	x, y: i32,
+}
+// The pointer left the popup.
+Pointer_Leave :: struct {}
 // Vertical scrolling in rows.
 Scroll :: struct {
 	rows: i32,
@@ -46,6 +54,8 @@ Closed :: struct {}
 Event :: union {
 	popup.Key_Event,
 	Click,
+	Pointer_Motion,
+	Pointer_Leave,
 	Scroll,
 	Frame,
 	Focus_Lost,
@@ -53,80 +63,84 @@ Event :: union {
 }
 // Window owns a separate Wayland connection and its popup resources.
 Window :: struct {
-	conn:                wayland.Connection,
-	registry:            u32,
-	seat:                u32,
-	data_device_manager: u32,
-	last_serial:         u32,
-	seat_caps:           u32,
-	data_device_version: u32,
-	data_device:         u32,
-	source:              u32,
-	owned:               [dynamic]byte,
-	owned_mime:          string,
-	sends:               [MAX_SENDS]Outgoing,
-	epoll_fd:            linux.Fd,
-	epoll_open:          bool,
+	conn:                                             wayland.Connection,
+	registry:                                         u32,
+	seat:                                             u32,
+	data_device_manager:                              u32,
+	last_serial:                                      u32,
+	seat_caps:                                        u32,
+	data_device_version:                              u32,
+	data_device:                                      u32,
+	source:                                           u32,
+	owned:                                            [MAX_OFFERS][dynamic]byte,
+	owned_mime:                                       [MAX_OFFERS]string,
+	owned_count:                                      int,
+	sends:                                            [MAX_SENDS]Outgoing,
+	epoll_fd:                                         linux.Fd,
+	epoll_open:                                       bool,
 
 	// Bound globals and their advertised versions.
-	allocator:           runtime.Allocator,
-	compositor:          u32,
-	shm:                 u32,
-	wm_base:             u32,
-	layer_shell:         u32,
-	viewporter:          u32,
-	scale_manager:       u32,
-	activation:          u32,
-	cursor_manager:      u32,
-	seat_version:        u32,
-	surface_version:     u32,
-	layer_version:       u32,
+	allocator:                                        runtime.Allocator,
+	compositor:                                       u32,
+	shm:                                              u32,
+	wm_base:                                          u32,
+	layer_shell:                                      u32,
+	viewporter:                                       u32,
+	scale_manager:                                    u32,
+	activation:                                       u32,
+	cursor_manager:                                   u32,
+	seat_version:                                     u32,
+	surface_version:                                  u32,
+	layer_version:                                    u32,
 
 	// Surface role, dimensions, and frame state.
-	surface:             u32,
-	viewport:            u32,
-	fractional:          u32,
-	role:                u32,
-	toplevel:            u32,
-	callback:            u32,
-	width:               i32,
-	height:              i32,
-	scale:               u32,
-	configured:          bool,
-	closed:              bool,
-	frame_pending:       bool,
-	frame_wanted:        bool,
-	queued_frame:        bool,
+	surface:                                          u32,
+	viewport:                                         u32,
+	fractional:                                       u32,
+	role:                                             u32,
+	toplevel:                                         u32,
+	callback:                                         u32,
+	width:                                            i32,
+	height:                                           i32,
+	bounds_width, bounds_height:                      i32,
+	requested_width, requested_height, requested_top: i32,
+	resize_pending:                                   bool,
+	scale:                                            u32,
+	configured:                                       bool,
+	closed:                                           bool,
+	frame_pending:                                    bool,
+	frame_wanted:                                     bool,
+	queued_frame:                                     bool,
 
 	// Input objects and pointer state.
-	keyboard:            u32,
-	pointer:             u32,
-	cursor_device:       u32,
-	focused:             bool,
-	xkb:                 xkb.Keyboard,
-	pointer_x:           i32,
-	pointer_y:           i32,
-	scroll_acc:          f64,
+	keyboard:                                         u32,
+	pointer:                                          u32,
+	cursor_device:                                    u32,
+	focused:                                          bool,
+	xkb:                                              xkb.Keyboard,
+	pointer_x:                                        i32,
+	pointer_y:                                        i32,
+	scroll_acc:                                       f64,
 
 	// Keyboard repeat timer and key.
-	timer:               linux.Fd,
-	timer_open:          bool,
-	repeat_rate:         i32,
-	repeat_delay:        i32,
-	repeat_key:          u32,
-	repeating:           bool,
+	timer:                                            linux.Fd,
+	timer_open:                                       bool,
+	repeat_rate:                                      i32,
+	repeat_delay:                                     i32,
+	repeat_key:                                       u32,
+	repeating:                                        bool,
 
 	// Shared-memory buffers and current drawing slot.
-	pool:                u32,
-	buffers:             [2]u32,
-	busy:                [2]bool,
-	pixels:              rawptr,
-	pixel_bytes:         uint,
-	pixel_width:         i32,
-	pixel_height:        i32,
-	memfd:               linux.Fd,
-	memfd_open:          bool,
-	drawing:             int,
+	pool:                                             u32,
+	buffers:                                          [2]u32,
+	busy:                                             [2]bool,
+	pixels:                                           rawptr,
+	pixel_bytes:                                      uint,
+	pixel_width:                                      i32,
+	pixel_height:                                     i32,
+	memfd:                                            linux.Fd,
+	memfd_open:                                       bool,
+	drawing:                                          int,
 }
 
 // Converts a logical dimension to a rounded device-pixel dimension.
@@ -249,6 +263,9 @@ open :: proc(w: ^Window, cfg: Config, allocator := context.allocator) -> (err: E
 	w.closed = false
 	w.width = cfg.width
 	w.height = cfg.height
+	w.bounds_width, w.bounds_height = 0, 0
+	w.requested_width, w.requested_height, w.requested_top = cfg.width, cfg.height, 0
+	w.resize_pending = false
 	w.scale = 120
 	if !reopening {
 		w.repeat_rate = 25

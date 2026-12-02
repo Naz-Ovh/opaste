@@ -125,6 +125,7 @@ load_index :: proc(s: ^Store, path: string) -> (err: Error) {
 
 	fresh: Store
 	init(&fresh, s.blob_dir, s.allocator) or_return
+	fresh.max_items = s.max_items
 	defer if err != nil {
 		destroy(&fresh)
 	}

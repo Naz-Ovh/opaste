@@ -19,7 +19,17 @@ test_encode_toggle :: proc(t: ^testing.T) {
 // Checks every empty command round trips through its header.
 @(test)
 test_command_round_trip :: proc(t: ^testing.T) {
-	kinds := [7]Command_Kind{.Toggle, .Show, .Hide, .Quit, .Status, .Popup_Hidden, .Popup_Reload}
+	kinds := [?]Command_Kind {
+		.Toggle,
+		.Show,
+		.Hide,
+		.Quit,
+		.Status,
+		.Popup_Hidden,
+		.Popup_Reload,
+		.Popup_Settings,
+		.Popup_Ready,
+	}
 	for kind in kinds {
 		buf: [64]byte
 		n, err := encode_command(buf[:], kind)
@@ -57,7 +67,7 @@ test_header_truncated :: proc(t: ^testing.T) {
 @(test)
 test_header_unknown_kind :: proc(t: ^testing.T) {
 	buf: [HEADER_SIZE]byte
-	kinds := [3]byte{0, 13, 255}
+	kinds := [3]byte{0, u8(max(Command_Kind)) + 1, 255}
 	for kind in kinds {
 		buf[0] = kind
 		_, err := decode_header(buf[:])
@@ -190,7 +200,7 @@ test_popup_frames :: proc(t: ^testing.T) {
 		_, length_err := decode_header(buf[:])
 		testing.expect_value(t, length_err, .Bad_Payload_Length)
 	}
-	for kind in ([2]Command_Kind{.Popup_Hidden, .Popup_Reload}) {
+	for kind in ([?]Command_Kind{.Popup_Hidden, .Popup_Reload, .Popup_Settings, .Popup_Ready}) {
 		testing.expect_value(t, validate_header({kind, 1}), .Bad_Payload_Length)
 	}
 }

@@ -80,3 +80,89 @@ test_scale_bitmap :: proc(t: ^testing.T) {
 	scale_bitmap(dst[:], 1, 1, src[:], 2, 2, 3)
 	testing.expect_value(t, dst[0], u32(0x60200040))
 }
+
+// test_stroke_line verifies the capsule and its antialiased cap.
+@(test)
+test_stroke_line :: proc(t: ^testing.T) {
+	pixels: [100]u32
+	c := canvas_make(pixels[:], 10, 10, 10)
+	clear(&c, Color(0xff000000))
+	stroke_line(&c, 2, 5, 8, 5, 2, Color(0xffffffff))
+	testing.expect_value(t, pixels[45], u32(0xffffffff))
+	testing.expect_value(t, pixels[55], u32(0xffffffff))
+	testing.expect_value(t, pixels[15], u32(0xff000000))
+	testing.expect(t, pixels[41] > 0xff000000 && pixels[41] < 0xffffffff)
+}
+
+// test_shape_circles verifies filled and stroked circles.
+@(test)
+test_shape_circles :: proc(t: ^testing.T) {
+	pixels: [256]u32
+	c := canvas_make(pixels[:], 16, 16, 16)
+	clear(&c, Color(0xff000000))
+	fill_circle(&c, 5, 5, 3, Color(0xffffffff))
+	testing.expect_value(t, pixels[5 * 16 + 5], u32(0xffffffff))
+	testing.expect_value(t, pixels[0], u32(0xff000000))
+	clear(&c, Color(0xff000000))
+	stroke_circle(&c, 8.5, 8.5, 5, 1, Color(0xffffffff))
+	testing.expect_value(t, pixels[8 * 16 + 8], u32(0xff000000))
+	testing.expect(t, (pixels[8 * 16 + 13] >> 16) & 255 > 0x80)
+}
+
+// test_triangle verifies triangle interior and exterior coverage.
+@(test)
+test_triangle :: proc(t: ^testing.T) {
+	pixels: [100]u32
+	c := canvas_make(pixels[:], 10, 10, 10)
+	clear(&c, Color(0xff000000))
+	fill_triangle(&c, {1, 1}, {8, 1}, {1, 8}, Color(0xffffffff))
+	testing.expect_value(t, pixels[22], u32(0xffffffff))
+	testing.expect_value(t, pixels[99], u32(0xff000000))
+}
+
+// test_stroke_rounded_rect verifies the border and rounded corner.
+@(test)
+test_stroke_rounded_rect :: proc(t: ^testing.T) {
+	pixels: [144]u32
+	c := canvas_make(pixels[:], 12, 12, 12)
+	clear(&c, Color(0xff000000))
+	stroke_rounded_rect(&c, {1, 1, 10, 10}, 3, 1, Color(0xffffffff))
+	testing.expect_value(t, pixels[17], u32(0xffffffff))
+	testing.expect_value(t, pixels[65], u32(0xff000000))
+	testing.expect(t, pixels[13] != 0xffffffff)
+	clear(&c, Color(0xff000000))
+	stroke_rounded_rect(&c, {1, 1, 9, 9}, 3, 5, Color(0xffffffff))
+	testing.expect_value(t, pixels[65], u32(0xffffffff))
+}
+
+// test_shape_clip verifies strokes respect the canvas clip.
+@(test)
+test_shape_clip :: proc(t: ^testing.T) {
+	pixels: [100]u32
+	c := canvas_make(pixels[:], 10, 10, 10)
+	clear(&c, Color(0xff000000))
+	set_clip(&c, {3, 3, 2, 2})
+	stroke_line(&c, 0, 4, 10, 4, 2, Color(0xffffffff))
+	testing.expect_value(t, pixels[42], u32(0xff000000))
+	testing.expect_value(t, pixels[43], u32(0xffffffff))
+}
+
+// test_icons verifies every icon draws at multiple sizes and clipped positions.
+@(test)
+test_icons :: proc(t: ^testing.T) {
+	pixels: [576]u32
+	c := canvas_make(pixels[:], 24, 24, 24)
+	for icon in Icon {
+		clear(&c, Color(0xff000000))
+		draw_icon(&c, icon, 0, 0, 24, Color(0xffffffff))
+		changed := false
+		for pixel in pixels {
+			if pixel != 0xff000000 {
+				changed = true
+			}
+		}
+		testing.expect(t, changed)
+		draw_icon(&c, icon, 0, 0, 12, Color(0xffffffff))
+		draw_icon(&c, icon, -5, 0, 24, Color(0xffffffff))
+	}
+}

@@ -111,3 +111,73 @@ gnome_shortcut_remove :: proc() {
 		)
 	}
 }
+
+// Binds the opaste GNOME shortcut and updates the message tray conflict.
+@(require_results)
+gnome_shortcut_bind :: proc(accel: string) -> (message: string, ok: bool) {
+	current, success := gsettings("get", MEDIA_KEYS_SCHEMA, "custom-keybindings")
+	if !success {
+		return current, false
+	}
+	_, missing, valid := edit_gsettings_list(current, SHORTCUT_PATH, true, context.temp_allocator)
+	if !valid {
+		return "invalid GSettings list", false
+	}
+	if missing {
+		message, success = gnome_shortcut_setup()
+		if !success {
+			return message, false
+		}
+	}
+	schema := fmt.tprintf("%s:%s", CUSTOM_KEYBINDING_SCHEMA, SHORTCUT_PATH)
+	value, err := gvariant_string(accel, context.temp_allocator)
+	if err != nil {
+		return fmt.tprintf("%v", err), false
+	}
+	message, success = gsettings("set", schema, "binding", value)
+	if !success {
+		return message, false
+	}
+	if strings.equal_fold(accel, SHORTCUT_BINDING) {
+		for item in ([2]string{"<Super>v", "<Super>V"}) {
+			message, success = update_gsettings_list(
+				SHELL_KEYBINDINGS_SCHEMA,
+				MESSAGE_TRAY_KEY,
+				item,
+				false,
+			)
+			if !success {
+				return message, false
+			}
+		}
+	} else {
+		current, success = gsettings("get", SHELL_KEYBINDINGS_SCHEMA, MESSAGE_TRAY_KEY)
+		if !success {
+			return current, false
+		}
+		_, lower, valid_lower := edit_gsettings_list(
+			current,
+			"<Super>v",
+			true,
+			context.temp_allocator,
+		)
+		_, upper, valid_upper := edit_gsettings_list(
+			current,
+			"<Super>V",
+			true,
+			context.temp_allocator,
+		)
+		if !valid_lower || !valid_upper {
+			return "invalid GSettings list", false
+		}
+		if lower && upper {
+			return update_gsettings_list(
+				SHELL_KEYBINDINGS_SCHEMA,
+				MESSAGE_TRAY_KEY,
+				SHORTCUT_BINDING,
+				true,
+			)
+		}
+	}
+	return "", true
+}

@@ -9,7 +9,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 const SOCKET = GLib.get_user_runtime_dir() + '/opaste.sock';
 const ICON_FLAG = GLib.get_user_config_dir() + '/opaste/gnome-icon';
-const MIMES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'image/png'];
+const MIMES = ['text/uri-list', 'text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'image/png'];
 const SKIP = ['application/x-opaste-owned', 'x-kde-passwordManagerHint'];
 const MAX = 64 * 1024 * 1024 - 256;
 

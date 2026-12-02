@@ -1,5 +1,6 @@
 package app
 
+import "../config"
 import "../gui"
 import "../ipc"
 import "../store"
@@ -113,6 +114,12 @@ popup_child_load :: proc(c: ^Popup_Child, dir: string) -> bool {
 	}
 	store.destroy(&c.app.store)
 	err := store.init(&c.app.store, blobs)
+	if err != nil {
+		fmt.eprintfln("opaste: popup: %v", err)
+		return false
+	}
+	s := load_popup_settings()
+	err = store.set_max_items(&c.app.store, config.history_limit(s))
 	if err != nil {
 		fmt.eprintfln("opaste: popup: %v", err)
 		return false

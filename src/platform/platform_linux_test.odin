@@ -353,3 +353,12 @@ test_zero_destroy :: proc(t: ^testing.T) {
 	destroy(&b)
 	testing.expect(t, !b.open)
 }
+
+// Prefers file lists over all other supported MIME types.
+@(test)
+test_file_mime_preference :: proc(t: ^testing.T) {
+	kind, ok := preferred_mime({.Uri_List, .Text_Utf8, .Utf8_String, .Text, .Png})
+	testing.expect(t, ok && kind == .Uri_List)
+	kind, ok = preferred_mime({.Text_Utf8, .Utf8_String, .Text, .Png})
+	testing.expect(t, ok && kind == .Text_Utf8)
+}

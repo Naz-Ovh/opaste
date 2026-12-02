@@ -5,6 +5,7 @@ import "../wayland"
 import "../xkb"
 import "core:sys/linux"
 import "core:testing"
+import "core:strings"
 
 // Checks fractional pixel rounding.
 @(test)
@@ -22,6 +23,10 @@ test_translate :: proc(t: ^testing.T) {
 	syms := [?]u32 {
 		xkb.KEY_UP,
 		xkb.KEY_DOWN,
+		xkb.KEY_LEFT,
+		xkb.KEY_RIGHT,
+		xkb.KEY_TAB,
+		xkb.KEY_ISO_LEFT_TAB,
 		xkb.KEY_PAGE_UP,
 		xkb.KEY_PAGE_DOWN,
 		xkb.KEY_HOME,
@@ -35,6 +40,10 @@ test_translate :: proc(t: ^testing.T) {
 	keys := [?]popup.Key {
 		.Up,
 		.Down,
+		.Left,
+		.Right,
+		.Tab,
+		.Tab,
 		.Page_Up,
 		.Page_Down,
 		.Home,
@@ -46,19 +55,24 @@ test_translate :: proc(t: ^testing.T) {
 		.Delete,
 	}
 	for sym, i in syms {
-		event, err := translate(sym, {}, "ignored", 0, context.temp_allocator)
+		event, err := translate(sym, {}, "ignored", "key", 0, context.temp_allocator)
 		testing.expect(t, err == nil)
 		testing.expect_value(t, event.key, keys[i])
 		testing.expect_value(t, event.text, "")
 	}
-	event, err := translate(0, {.Ctrl}, "", 'p', context.temp_allocator)
+	event, err := translate(0, {.Ctrl}, "", "", 'p', context.temp_allocator)
 	testing.expect(t, err == nil)
 	testing.expect_value(t, event.text, "p")
 	buf := [3]byte{'a', 'b', 'c'}
-	event, err = translate(0, {}, string(buf[:]), 0, context.temp_allocator)
+	event, err = translate(0, {}, string(buf[:]), string(buf[:]), 0, context.temp_allocator)
 	testing.expect(t, err == nil)
 	buf[0] = 'z'
 	testing.expect_value(t, event.text, "abc")
+	testing.expect_value(t, event.name, "abc")
+	shifted, se := translate(xkb.KEY_ISO_LEFT_TAB, {.Shift}, "", "ISO_Left_Tab", 0, context.temp_allocator)
+	testing.expect(t, se == nil)
+	testing.expect_value(t, shifted.key, popup.Key.Tab)
+	testing.expect(t, .Shift in shifted.mods)
 	testing.expect_value(
 		t,
 		modifiers_for({.Ctrl, .Shift, .Alt, .Super}),
@@ -148,9 +162,14 @@ test_outgoing_pipe :: proc(t: ^testing.T) {
 	}
 	w.epoll_fd = fd
 	w.epoll_open = true
-	w.owned = make([dynamic]byte, context.allocator)
+	w.allocator = context.allocator
+	w.owned_count = 1
+	mime, me := strings.clone("text/plain", context.allocator)
+	testing.expect(t, me == nil)
+	w.owned_mime[0] = mime
+	w.owned[0] = make([dynamic]byte, context.allocator)
 	defer close(&w)
-	_, ae := append(&w.owned, "clipboard bytes")
+	_, ae := append(&w.owned[0], "clipboard bytes")
 	testing.expect(t, ae == nil)
 	pipes: [2]linux.Fd
 	pe := linux.pipe2(&pipes, {.CLOEXEC})

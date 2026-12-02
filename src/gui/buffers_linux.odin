@@ -99,13 +99,15 @@ create_buffers :: proc(w: ^Window) -> (err: Error) {
 
 // Returns a canvas when a buffer and frame slot are available.
 begin_frame :: proc(w: ^Window) -> (canvas: render.Canvas, ok: bool) {
-	if !w.configured || w.closed || w.frame_pending || w.drawing >= 0 || w.pixels == nil {
+	if !w.configured || w.resize_pending || w.closed || w.frame_pending || w.drawing >= 0 || w.pixels == nil {
 		w.frame_wanted = true
 		return {}, false
 	}
 	for i in 0 ..< 2 {
 		if !w.busy[i] {
 			w.drawing = i
+			w.queued_frame = false
+			w.frame_wanted = false
 			count := int(w.pixel_width) * int(w.pixel_height)
 			pixels := ([^]u32)(w.pixels)[i * count:][:count]
 			return render.canvas_make(pixels, w.pixel_width, w.pixel_height, w.pixel_width), true

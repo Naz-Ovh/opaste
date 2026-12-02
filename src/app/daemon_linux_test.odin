@@ -31,6 +31,7 @@ test_daemon_loopback :: proc(t: ^testing.T) {
 		defer os.file_info_delete(blob_info, context.allocator)
 	}
 	testing.expect(t, ipc.send_command(addr, .Toggle) == nil)
+	testing.expect(t, ipc.send_command(addr, .Toggle) == nil)
 	testing.expect(t, daemon_step(&d) == nil && d.app.popup_visible)
 	testing.expect(t, ipc.send_command(addr, .Quit) == nil)
 	testing.expect(t, daemon_step(&d) == nil && d.app.quit)

@@ -81,16 +81,53 @@ handle_event :: proc(w: ^Window, ev: ^wayland.Event, events: ^[dynamic]Event) ->
 		serial := arg_uint(ev) or_return
 		return request_uint(w, w.wm_base, XDG_WM_BASE_REQUEST_PONG, serial)
 	}
+	if ev.object == w.toplevel && w.toplevel != 0 && ev.opcode == XDG_TOPLEVEL_EVENT_CONFIGURE_BOUNDS {
+		width := arg_int(ev) or_return
+		height := arg_int(ev) or_return
+		if width > 0 && height > 0 {
+			w.bounds_width, w.bounds_height = width, height
+		}
+		return nil
+	}
 	if ev.object == w.role && ev.opcode == 0 {
 		serial := arg_uint(ev) or_return
+		width, height: u32
+		if w.layer_shell != 0 {
+			width = arg_uint(ev) or_return
+			height = arg_uint(ev) or_return
+		}
 		opcode := u16(XDG_SURFACE_REQUEST_ACK_CONFIGURE)
 		if w.layer_shell != 0 {
 			opcode = ZWLR_LAYER_SURFACE_V1_REQUEST_ACK_CONFIGURE
 		}
 		request_uint(w, w.role, opcode, serial) or_return
 		if !w.configured {
+			if w.layer_shell != 0 {
+				w.bounds_height = i32(height)
+				w.bounds_width = 0
+				w.height = i32(height)
+				if width > 0 {
+					w.width = i32(width)
+				}
+				w.requested_width, w.requested_height = w.width, w.height
+			}
 			w.configured = true
 			create_buffers(w) or_return
+		} else if w.layer_shell != 0 && w.resize_pending {
+			w.width, w.height = w.requested_width, w.requested_height
+			if width > 0 {
+				w.width = i32(width)
+			}
+			if height > 0 {
+				w.height = i32(height)
+			}
+			w.resize_pending = false
+			create_buffers(w) or_return
+			if w.frame_pending {
+				w.frame_wanted = true
+			} else {
+				w.queued_frame = true
+			}
 		}
 		return nil
 	}
@@ -108,7 +145,7 @@ handle_event :: proc(w: ^Window, ev: ^wayland.Event, events: ^[dynamic]Event) ->
 		scale := arg_uint(ev) or_return
 		if scale > 0 && scale != w.scale {
 			w.scale = scale
-			if w.configured {
+			if w.configured && !w.resize_pending {
 				create_buffers(w) or_return
 				if w.frame_pending {
 					w.frame_wanted = true
@@ -125,7 +162,7 @@ handle_event :: proc(w: ^Window, ev: ^wayland.Event, events: ^[dynamic]Event) ->
 		scale := arg_int(ev) or_return
 		if scale > 0 && scale <= 100 && u32(scale) * 120 != w.scale {
 			w.scale = u32(scale) * 120
-			if w.configured {
+			if w.configured && !w.resize_pending {
 				create_buffers(w) or_return
 				if w.frame_pending {
 					w.frame_wanted = true

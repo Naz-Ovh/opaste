@@ -1,5 +1,6 @@
 package app
 
+import "../config"
 import "../ipc"
 import "../platform"
 import "../store"
@@ -55,6 +56,7 @@ from_ipc :: proc(err: ipc.Error) -> Error {
 // Daemon owns the listener, epoll set, and blocked signal mask while open.
 Daemon :: struct {
 	app:       App,
+	settings:  config.Settings,
 	host:      Popup_Host,
 	backend:   platform.Backend,
 	capture:   bool,
@@ -141,6 +143,12 @@ daemon_open :: proc(d: ^Daemon, cfg: Daemon_Config) -> (err: Error) {
 	}
 	defer if err != nil {
 		store.destroy(&d.app.store)
+	}
+	d.settings = load_popup_settings()
+	if limit_err := store.set_max_items(&d.app.store, config.history_limit(d.settings));
+	   limit_err != nil {
+		fmt.eprintfln("opaste: history limit: %v", limit_err)
+		return Daemon_Error.Store_Failed
 	}
 	d.app.index_path, alloc_err = strings.concatenate(
 		{cfg.data_dir, "/index.bin"},
@@ -280,6 +288,10 @@ serve_connection :: proc(d: ^Daemon, conn: linux.Fd) {
 		return
 	}
 	if header.kind == .Toggle {
+		// Repeated shortcuts during startup share the pending open.
+		if d.app.popup_visible && !d.host.active.ready {
+			return
+		}
 		token_err := ipc.validate_token(payload)
 		if token_err != .None {
 			fmt.eprintfln("opaste: dropped request: %v", token_err)
@@ -358,6 +370,7 @@ daemon_step :: proc(d: ^Daemon) -> Error {
 		if !popup_send_command(d.host.active.channel, .Hide) {
 			popup_host_kill(d, &d.host.active)
 		} else {
+			d.host.active.ready = false
 			d.app.popup_visible = true
 		}
 	}

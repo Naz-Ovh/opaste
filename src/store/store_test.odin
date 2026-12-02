@@ -104,9 +104,9 @@ test_cap_evicts_oldest_unpinned :: proc(t: ^testing.T) {
 	testing.expect(t, init(&s, dir) == nil)
 	defer destroy(&s)
 
-	handles: [MAX_ITEMS + 6]Clip_Handle
+	handles: [DEFAULT_MAX_ITEMS + 6]Clip_Handle
 	buf: [32]u8
-	for i in 0 ..< MAX_ITEMS + 6 {
+	for i in 0 ..< DEFAULT_MAX_ITEMS + 6 {
 		text := fmt.bprintf(buf[:], "item %d", i)
 		h, err := push_text(&s, text, i64(i))
 		testing.expect(t, err == nil)
@@ -118,7 +118,7 @@ test_cap_evicts_oldest_unpinned :: proc(t: ^testing.T) {
 		}
 	}
 
-	testing.expect_value(t, count(&s), MAX_ITEMS)
+	testing.expect_value(t, count(&s), DEFAULT_MAX_ITEMS)
 	testing.expect(t, is_valid(&s, handles[0]))
 	for i in 1 ..= 6 {
 		testing.expect(t, !is_valid(&s, handles[i]))
@@ -135,7 +135,7 @@ test_cap_keeps_newest_when_all_pinned :: proc(t: ^testing.T) {
 	defer destroy(&s)
 
 	buf: [32]u8
-	for i in 0 ..< MAX_ITEMS {
+	for i in 0 ..< DEFAULT_MAX_ITEMS {
 		text := fmt.bprintf(buf[:], "pinned %d", i)
 		h, err := push_text(&s, text, i64(i))
 		testing.expect(t, err == nil)
@@ -144,9 +144,9 @@ test_cap_keeps_newest_when_all_pinned :: proc(t: ^testing.T) {
 		testing.expect(t, pinned)
 	}
 
-	newest, err := push_text(&s, "newest", i64(MAX_ITEMS))
+	newest, err := push_text(&s, "newest", i64(DEFAULT_MAX_ITEMS))
 	testing.expect(t, err == nil)
-	testing.expect_value(t, count(&s), MAX_ITEMS + 1)
+	testing.expect_value(t, count(&s), DEFAULT_MAX_ITEMS + 1)
 	testing.expect(t, is_valid(&s, newest))
 	testing.expect_value(t, ordered(&s)[0], newest)
 }
@@ -332,4 +332,98 @@ test_thumbnail_sidecar :: proc(t: ^testing.T) {
 	_, _, _, load_err = load_thumb(&s, meta.hash)
 	missing, is_os := load_err.(os.Error)
 	testing.expect(t, is_os && missing == .Not_Exist)
+}
+
+@(test)
+test_configurable_limit :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	testing.expect_value(t, item_limit(&s), 500)
+	handles: [5]Clip_Handle
+	buf: [16]byte
+	for i in 0 ..< 5 {
+		h, err := push_text(&s, fmt.bprintf(buf[:], "entry %d", i), i64(i))
+		testing.expect(t, err == nil)
+		handles[i] = h
+	}
+	testing.expect(t, set_max_items(&s, 3) == nil)
+	testing.expect_value(t, count(&s), 3)
+	for i in 0 ..< 5 {
+		testing.expect_value(t, is_valid(&s, handles[i]), i >= 2)
+	}
+	_, ok := toggle_pin(&s, handles[2])
+	testing.expect(t, ok)
+	testing.expect(t, set_max_items(&s, 2) == nil)
+	testing.expect_value(t, count(&s), 2)
+	testing.expect(t, is_valid(&s, handles[2]))
+	testing.expect(t, !is_valid(&s, handles[3]))
+	testing.expect(t, is_valid(&s, handles[4]))
+}
+
+@(test)
+test_files_round_trip :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	payload := "file:///tmp/example\r\n"
+	h, err := push_files(&s, payload, 1)
+	testing.expect(t, err == nil)
+	h2, err2 := push_files(&s, payload, 2)
+	testing.expect(t, err2 == nil)
+	testing.expect_value(t, h2, h)
+	meta, text, ok := get(&s, h)
+	testing.expect(t, ok)
+	testing.expect_value(t, meta.kind, Clip_Kind.Files)
+	testing.expect_value(t, text, payload)
+	path, path_err := os.join_path({dir, "index.bin"}, context.allocator)
+	testing.expect(t, path_err == nil)
+	defer delete(path)
+	testing.expect(t, save_index(&s, path) == nil)
+	s2: Store
+	testing.expect(t, init(&s2, dir) == nil)
+	defer destroy(&s2)
+	testing.expect(t, load_index(&s2, path) == nil)
+	testing.expect_value(t, count(&s2), 1)
+	loaded_meta, loaded_text, loaded_ok := get(&s2, ordered(&s2)[0])
+	testing.expect(t, loaded_ok)
+	testing.expect_value(t, loaded_meta.kind, Clip_Kind.Files)
+	testing.expect_value(t, loaded_text, payload)
+}
+
+@(test)
+test_load_index_preserves_limit :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	testing.expect(t, set_max_items(&s, 1000) == nil)
+	buf: [32]byte
+	for i in 0 ..< 600 {
+		_, err := push_text(&s, fmt.bprintf(buf[:], "entry %d", i), i64(i))
+		testing.expect(t, err == nil)
+	}
+	path, path_err := os.join_path({dir, "index.bin"}, context.allocator)
+	testing.expect(t, path_err == nil)
+	defer delete(path)
+	testing.expect(t, save_index(&s, path) == nil)
+
+	configured: Store
+	testing.expect(t, init(&configured, dir) == nil)
+	defer destroy(&configured)
+	testing.expect(t, set_max_items(&configured, 1000) == nil)
+	testing.expect(t, load_index(&configured, path) == nil)
+	testing.expect_value(t, count(&configured), 600)
+	testing.expect_value(t, item_limit(&configured), 1000)
+
+	default_store: Store
+	testing.expect(t, init(&default_store, dir) == nil)
+	defer destroy(&default_store)
+	testing.expect(t, load_index(&default_store, path) == nil)
+	testing.expect_value(t, count(&default_store), 500)
 }

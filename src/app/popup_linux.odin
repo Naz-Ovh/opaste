@@ -1,5 +1,6 @@
 package app
 
+import "../config"
 import "../gui"
 import "../gui/popup"
 import "../platform"
@@ -7,6 +8,7 @@ import "../store"
 import "../text"
 import "core:fmt"
 import vmem "core:mem/virtual"
+import "core:strings"
 import "core:sys/linux"
 // Popup_Open_Error retains the original library error for reporting.
 Popup_Open_Error :: union #shared_nil {
@@ -22,8 +24,13 @@ Popup_View :: struct {
 	engine:                 text.Engine,
 	state:                  popup.Popup,
 	shown, wait_registered: bool,
+	first_frame_sent:       bool,
 	registered_fd:          linux.Fd,
-	pixel_size:             i32,
+	settings:               config.Settings,
+	pal:                    Palette,
+	hits:                   [dynamic]Hit,
+	heights:                [dynamic]i32,
+	hover_delete:           int,
 	thumbnails:             [dynamic]Thumbnail,
 }
 
@@ -34,6 +41,8 @@ popup_mime :: proc(kind: store.Clip_Kind) -> string {
 		return "text/plain;charset=utf-8"
 	case .Image:
 		return "image/png"
+	case .Files:
+		return "text/uri-list"
 	}
 	return ""
 }
@@ -65,18 +74,44 @@ popup_show :: proc(v: ^Popup_View, d: ^Popup_Child) -> (err: Error) {
 		popup_child_hide(v, d)
 	}
 	defer d.app.activation_token_len = 0
+	v.hover_delete = -1
 	v.show_error = nil
 	vmem.arena_init_growing(&v.arena) or_return
 	allocator := vmem.arena_allocator(&v.arena)
 	popup_gui_error(
 		v,
-		gui.open(&v.win, {"opaste", "opaste", 640, 440}, context.allocator),
+		gui.open(&v.win, {"opaste", "opaste", POPUP_WIDTH, 480}, context.allocator),
 	) or_return
 	popup_text_error(v, text.load(&v.engine, allocator)) or_return
 	popup.open(&v.state, &d.app.store, allocator) or_return
-	w, h := gui.logical_size(&v.win)
-	layout := popup_layout(w, h, gui.scale_120(&v.win))
-	popup.set_visible_rows(&v.state, layout.visible_rows)
+	v.hits = make([dynamic]Hit, allocator)
+	v.heights = make([dynamic]i32, allocator)
+	v.thumbnails = make([dynamic]Thumbnail, allocator)
+	v.settings = {}
+	if dir, ok := config_dir(context.temp_allocator); ok {
+		path, path_err := strings.concatenate({dir, "/config"}, context.temp_allocator)
+		if path_err == nil {
+			settings, load_err := config.load(path)
+			if load_err == nil {
+				v.settings = settings
+			} else {
+				fmt.eprintfln("opaste: popup: %v", load_err)
+			}
+		} else {
+			fmt.eprintfln("opaste: popup: %v", path_err)
+		}
+	} else {
+		fmt.eprintfln("opaste: popup: cannot locate configuration directory")
+	}
+	v.pal = palette(v.settings.theme)
+	popup.set_settings(
+		&v.state,
+		int(v.settings.theme),
+		len(config.Theme),
+		config.limit_index(v.settings),
+		len(config.HISTORY_LIMITS),
+		config.hotkey(&v.settings),
+	)
 	token := string(d.app.activation_token[:d.app.activation_token_len])
 	popup_gui_error(v, gui.activate(&v.win, token)) or_return
 	if !v.wait_registered {
@@ -90,6 +125,7 @@ popup_show :: proc(v: ^Popup_View, d: ^Popup_Child) -> (err: Error) {
 		v.registered_fd = fd
 	}
 	v.shown = true
+	popup_draw(v, d)
 	return nil
 }
 
@@ -112,11 +148,14 @@ popup_child_hide :: proc(v: ^Popup_View, d: ^Popup_Child) {
 	vmem.arena_destroy(&v.arena)
 	store.destroy(&d.app.store)
 	v.thumbnails = nil
+	v.hits = nil
+	v.heights = nil
 	if gui.wait_fd(&v.win) == -1 {
 		popup_release_window(v, d)
 	}
+	v.hover_delete = -1
 	v.shown = false
-	v.pixel_size = 0
+	v.first_frame_sent = false
 	d.app.popup_visible = false
 	platform.release_memory()
 	if d.running {
@@ -132,6 +171,8 @@ popup_child_hide :: proc(v: ^Popup_View, d: ^Popup_Child) {
 // Applies an action returned by the popup state.
 popup_action :: proc(v: ^Popup_View, d: ^Popup_Child, action: popup.Action) {
 	switch a in action {
+	case popup.Set_Theme, popup.Set_Limit, popup.Set_Hotkey, popup.Reset_Hotkey:
+		popup_apply_setting(v, d, action)
 	case popup.Redraw:
 		popup_draw(v, d)
 	case popup.Close:
@@ -150,7 +191,29 @@ popup_action :: proc(v: ^Popup_View, d: ^Popup_Child, action: popup.Action) {
 			fmt.eprintfln("opaste: popup: %v", err)
 			return
 		}
-		selection_err := gui.set_selection(&v.win, popup_mime(meta.kind), data)
+		offers: [3]gui.Selection_Offer
+		offers[0] = {
+			mime = popup_mime(meta.kind),
+			data = data,
+		}
+		count := 1
+		if meta.kind == .Files {
+			gnome, plain, valid := file_offers_text(string(data), context.temp_allocator)
+			if !valid {
+				fmt.eprintfln("opaste: popup: cannot prepare file offers")
+				return
+			}
+			offers[1] = {
+				mime = "x-special/gnome-copied-files",
+				data = transmute([]byte)gnome,
+			}
+			offers[2] = {
+				mime = "text/plain;charset=utf-8",
+				data = transmute([]byte)plain,
+			}
+			count = 3
+		}
+		selection_err := gui.set_selection(&v.win, offers[:count])
 		if selection_err != nil {
 			fmt.eprintfln("opaste: popup: %v", selection_err)
 			return
@@ -187,10 +250,61 @@ popup_dispatch :: proc(v: ^Popup_View, d: ^Popup_Child) {
 				popup_action(v, d, action)
 			}
 		case gui.Click:
-			w, h := gui.logical_size(&v.win)
-			row, ok := popup_row_at(popup_layout(w, h, gui.scale_120(&v.win)), e.y)
+			scale := i32(gui.scale_120(&v.win))
+			target, ok := ui_hit_at(v.hits[:], px(scale, e.x), px(scale, e.y))
 			if ok {
-				popup_action(v, d, popup.click_row(&v.state, row))
+				switch hit in target {
+				case Hit_Row:
+					popup_action(v, d, popup.click_row(&v.state, hit.row))
+				case Hit_Delete:
+					popup_action(v, d, popup.click_delete(&v.state, hit.row))
+				case Hit_Page:
+					popup_action(v, d, popup.pick_page(&v.state, hit.page))
+				case Hit_Settings_Button:
+					popup_action(v, d, popup.open_settings(&v.state))
+				case Hit_Back:
+					popup_action(v, d, popup.close_settings(&v.state))
+				case Hit_Theme:
+					popup_action(v, d, popup.choose_theme(&v.state, hit.theme))
+				case Hit_Limit_Step:
+					popup_action(v, d, popup.step_limit(&v.state, hit.delta))
+				case Hit_Hotkey:
+					popup_action(v, d, popup.start_recording(&v.state))
+				case Hit_Reset:
+					popup_action(v, d, popup.reset_hotkey(&v.state))
+				case Hit_Search:
+					v.state.focus = .List
+					popup_action(v, d, popup.Redraw{})
+				case nil:
+				}
+			}
+		case gui.Pointer_Motion:
+			if v.state.screen == .List {
+				scale := i32(gui.scale_120(&v.win))
+				target, ok := ui_hit_at(v.hits[:], px(scale, e.x), px(scale, e.y))
+				new_hover := -1
+				action: popup.Action
+				if ok {
+					#partial switch hit in target {
+					case Hit_Row:
+						action = popup.hover_row(&v.state, hit.row)
+					case Hit_Delete:
+						new_hover = hit.row
+						action = popup.hover_row(&v.state, hit.row)
+					}
+				}
+				if new_hover != v.hover_delete {
+					v.hover_delete = new_hover
+					if action == nil {
+						action = popup.Redraw{}
+					}
+				}
+				popup_action(v, d, action)
+			}
+		case gui.Pointer_Leave:
+			if v.hover_delete != -1 {
+				v.hover_delete = -1
+				popup_action(v, d, popup.Redraw{})
 			}
 		case gui.Scroll:
 			popup_action(v, d, popup.scroll(&v.state, int(e.rows)))

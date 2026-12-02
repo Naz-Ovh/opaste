@@ -61,6 +61,46 @@ test_engine :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, ink)
 }
+// test_glyph_cache_sizes verifies cached glyphs survive size changes.
+@(test)
+test_glyph_cache_sizes :: proc(t: ^testing.T) {
+	e: Engine
+	err := load(&e)
+	testing.expect_value(t, err, nil)
+	if err != nil {
+		return
+	}
+	defer unload(&e)
+	pixels: [64 * 64]u32
+	canvas := render.canvas_make(pixels[:], 64, 64, 64)
+	err = set_pixel_size(&e, 14)
+	testing.expect_value(t, err, nil)
+	_, err = draw(&e, &canvas, 0, 32, "A", render.Color(0xff000000), 64)
+	testing.expect_value(t, err, nil)
+	glyphs, shape_err := shape(&e, "A")
+	defer delete(glyphs)
+	testing.expect(t, shape_err == nil && len(glyphs) == 1)
+	if shape_err != nil || len(glyphs) != 1 {
+		return
+	}
+	key := Glyph_Key{glyphs[0].font, glyphs[0].id, 14}
+	small, found := e.cache[key]
+	testing.expect(t, found)
+	err = set_pixel_size(&e, 20)
+	testing.expect_value(t, err, nil)
+	_, err = draw(&e, &canvas, 0, 32, "A", render.Color(0xff000000), 64)
+	testing.expect_value(t, err, nil)
+	key.px = 20
+	large, large_found := e.cache[key]
+	testing.expect(t, large_found && small.w < large.w)
+	cache_len := len(e.cache)
+	err = set_pixel_size(&e, 14)
+	testing.expect_value(t, err, nil)
+	_, err = draw(&e, &canvas, 0, 32, "A", render.Color(0xff000000), 64)
+	testing.expect_value(t, err, nil)
+	testing.expect_value(t, len(e.cache), cache_len)
+}
+
 // test_zero verifies unloaded engines are safe.
 @(test)
 test_zero :: proc(t: ^testing.T) {

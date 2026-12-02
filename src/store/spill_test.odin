@@ -199,7 +199,7 @@ test_eviction_unlinks_blob :: proc(t: ^testing.T) {
 	defer delete(path)
 
 	buf: [32]u8
-	for i in 1 ..= MAX_ITEMS {
+	for i in 1 ..= DEFAULT_MAX_ITEMS {
 		text := fmt.bprintf(buf[:], "small %d", i)
 		_, err := push_text(&s, text, i64(i))
 		testing.expect(t, err == nil)
@@ -207,7 +207,7 @@ test_eviction_unlinks_blob :: proc(t: ^testing.T) {
 
 	testing.expect(t, !is_valid(&s, blob_h))
 	testing.expect(t, !os.exists(path))
-	testing.expect_value(t, count(&s), MAX_ITEMS)
+	testing.expect_value(t, count(&s), DEFAULT_MAX_ITEMS)
 }
 
 @(test)
@@ -232,4 +232,29 @@ test_load_payload_inline_and_stale :: proc(t: ^testing.T) {
 
 	_, stale_err := load_payload(&s, h)
 	testing.expect(t, stale_err == Store_Error.Not_Found)
+}
+
+@(test)
+test_files_reader_inline_and_spilled :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	r: bytes.Reader
+	h, err := push_reader(&s, .Files, bytes.reader_init(&r, transmute([]byte)string("file:///tmp/a")), 1)
+	testing.expect(t, err == nil)
+	meta, text, ok := get(&s, h)
+	testing.expect(t, ok && !meta.spilled)
+	testing.expect_value(t, meta.kind, Clip_Kind.Files)
+	testing.expect_value(t, text, "file:///tmp/a")
+	large := strings.repeat("x", INLINE_MAX + 1)
+	defer delete(large)
+	r2: bytes.Reader
+	h2, err2 := push_reader(&s, .Files, bytes.reader_init(&r2, transmute([]byte)large), 2)
+	testing.expect(t, err2 == nil)
+	meta2, _, ok2 := get(&s, h2)
+	testing.expect(t, ok2 && meta2.spilled)
+	testing.expect_value(t, meta2.kind, Clip_Kind.Files)
+	testing.expect_value(t, meta2.preview, large[:PREVIEW_MAX])
 }
