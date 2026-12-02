@@ -2,7 +2,13 @@ name: Linux Release
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and publish
+        required: true
+        type: string
 
 jobs:
   linux-amd64:
@@ -15,6 +21,7 @@ jobs:
       run:
         shell: bash
     env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       ODIN_RELEASE: dev-2026-12
       ODIN_VERSION: dev-2026-12-nightly:709b1cf
       ODIN_SHA256: ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01
@@ -30,12 +37,12 @@ jobs:
           prerelease_id="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
           build_id='[0-9A-Za-z-]+'
           semver="^v$number\.$number\.$number(-$prerelease_id(\.$prerelease_id)*)?(\+$build_id(\.$build_id)*)?$"
-          if [[ ! "$GITHUB_REF_NAME" =~ $semver ]]; then
-            printf 'Expected a v-prefixed SemVer tag, got %s\n' "$GITHUB_REF_NAME" >&2
+          if [[ ! "$RELEASE_TAG" =~ $semver ]]; then
+            printf 'Expected a v-prefixed SemVer tag, got %s\n' "$RELEASE_TAG" >&2
             exit 1
           fi
 
-          version_without_build=${GITHUB_REF_NAME%%+*}
+          version_without_build=${RELEASE_TAG%%+*}
           prerelease=false
           if [[ "$version_without_build" == *-* ]]; then
             prerelease=true
@@ -44,6 +51,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Install build and test libraries
@@ -96,5 +104,5 @@ jobs:
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "$GITHUB_REF_NAME" --prerelease="$PRERELEASE" \
-            -- "$GITHUB_REF_NAME" build/opaste-linux-amd64.tar.gz
+            --title "$RELEASE_TAG" --prerelease="$PRERELEASE" \
+            -- "$RELEASE_TAG" build/opaste-linux-amd64.tar.gz
