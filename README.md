@@ -4,7 +4,7 @@ An ultra-lightweight, Wayland-first clipboard manager written in Odin.
 
 A background daemon records your clipboard history. A global shortcut opens a centered, keyboard-driven popup where you can search, pin, delete, and paste entries.
 
-> **Status:** pre-alpha. The CLI skeleton and the clipboard store (roadmap Phase 1) exist; the IPC daemon (Phase 2) is next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-phased-roadmap).
+> **Status:** pre-alpha. The clipboard store (Phase 1) and IPC daemon (Phase 2: `daemon`, `toggle`, `quit`, `status`) exist; Wayland capture (Phase 3) is next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-phased-roadmap).
 
 ## Goals
 

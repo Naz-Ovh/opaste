@@ -7,6 +7,8 @@ import "core:testing"
 test_parse_command_known_words :: proc(t: ^testing.T) {
 	testing.expect_value(t, parse_command("daemon"), Command.Daemon)
 	testing.expect_value(t, parse_command("toggle"), Command.Toggle)
+	testing.expect_value(t, parse_command("quit"), Command.Quit)
+	testing.expect_value(t, parse_command("status"), Command.Status)
 }
 
 @(test)
