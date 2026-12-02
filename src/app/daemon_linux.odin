@@ -1,15 +1,61 @@
 package app
 
-import "core:fmt"
-import "core:sys/linux"
 import "../ipc"
+import "../platform"
+import "../store"
+import "base:runtime"
+import "core:bytes"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sys/linux"
+import "core:time"
 
 // Maximum number of events returned per wakeup.
 MAX_EVENTS :: 8
 
+// Configuration for daemon startup.
+Daemon_Config :: struct {
+	addr:     linux.Sock_Addr_Un,
+	data_dir: string,
+	capture:  bool,
+}
+
+// Failures that can stop the daemon.
+Error :: union #shared_nil {
+	Daemon_Error,
+	ipc.Socket_Error,
+	ipc.Frame_Error,
+	linux.Errno,
+	runtime.Allocator_Error,
+	os.Error,
+}
+
+// Converts an IPC failure to a daemon failure.
+@(private)
+@(require_results)
+from_ipc :: proc(err: ipc.Error) -> Error {
+	switch value in err {
+	case ipc.Socket_Error:
+		return value
+	case ipc.Frame_Error:
+		return value
+	case linux.Errno:
+		return value
+	case runtime.Allocator_Error:
+		return value
+	case nil:
+		return nil
+	}
+	return nil
+}
+
 // Daemon owns the listener, epoll set, and blocked signal mask while open.
 Daemon :: struct {
 	app:       App,
+	backend:   platform.Backend,
+	capture:   bool,
+	old_pipe:  linux.Sig_Action,
 	server:    ipc.Server,
 	epoll_fd:  linux.Fd,
 	signal_fd: linux.Fd,
@@ -19,33 +65,123 @@ Daemon :: struct {
 
 // Opens all daemon resources, rolling back on failure.
 @(require_results)
-daemon_open :: proc(d: ^Daemon, addr: linux.Sock_Addr_Un) -> (err: ipc.Error) {
+daemon_open :: proc(d: ^Daemon, cfg: Daemon_Config) -> (err: Error) {
 	mask: linux.Sig_Set
-	mask[0] = (uint(1) << (uint(linux.Signal.SIGINT) - 1)) | (uint(1) << (uint(linux.Signal.SIGTERM) - 1))
+	mask[0] =
+		(uint(1) << (uint(linux.Signal.SIGINT) - 1)) |
+		(uint(1) << (uint(linux.Signal.SIGTERM) - 1))
 	old_mask: linux.Sig_Set
 	mask_err := linux.rt_sigprocmask(.SIG_BLOCK, &mask, &old_mask)
-	if mask_err != nil { return mask_err }
-	defer if err != nil { _ = linux.rt_sigprocmask(.SIG_SETMASK, &old_mask, nil) }
+	if mask_err != nil {return mask_err}
+	defer if err != nil {_ = linux.rt_sigprocmask(.SIG_SETMASK, &old_mask, nil)}
 	signal_fd, signal_err := signalfd(&mask, SFD_NONBLOCK | SFD_CLOEXEC)
-	if signal_err != nil { return signal_err }
-	defer if err != nil { _ = linux.close(signal_fd) }
+	if signal_err != nil {return signal_err}
+	defer if err != nil {_ = linux.close(signal_fd)}
 	server: ipc.Server
-	ipc.listen(&server, addr) or_return
-	defer if err != nil { ipc.close_server(&server) }
+	if listen_err := ipc.listen(&server, cfg.addr); listen_err != nil {
+		return from_ipc(listen_err)
+	}
+	defer if err != nil {ipc.close_server(&server)}
 	epoll_fd, epoll_err := linux.epoll_create1({.FDCLOEXEC})
-	if epoll_err != nil { return epoll_err }
-	defer if err != nil { _ = linux.close(epoll_fd) }
-	ev := linux.EPoll_Event{events = {.IN}, data = {fd = server.fd}}
-	if ctl_err := linux.epoll_ctl(epoll_fd, .ADD, server.fd, &ev); ctl_err != nil { return ctl_err }
-	ev = linux.EPoll_Event{events = {.IN}, data = {fd = signal_fd}}
-	if ctl_err := linux.epoll_ctl(epoll_fd, .ADD, signal_fd, &ev); ctl_err != nil { return ctl_err }
-	d^ = {server = server, epoll_fd = epoll_fd, signal_fd = signal_fd, old_mask = old_mask, open = true}
+	if epoll_err != nil {return epoll_err}
+	defer if err != nil {_ = linux.close(epoll_fd)}
+	ev := linux.EPoll_Event {
+		events = {.IN},
+		data = {fd = server.fd},
+	}
+	if ctl_err := linux.epoll_ctl(epoll_fd, .ADD, server.fd, &ev); ctl_err != nil {return ctl_err}
+	ev = linux.EPoll_Event {
+		events = {.IN},
+		data = {fd = signal_fd},
+	}
+	if ctl_err := linux.epoll_ctl(epoll_fd, .ADD, signal_fd, &ev); ctl_err != nil {return ctl_err}
+	ignore := linux.Sig_Action {
+		special = .SIG_IGN,
+	}
+	old_pipe: linux.Sig_Action
+	if pipe_err := linux.rt_sigaction(.SIGPIPE, &ignore, &old_pipe); pipe_err != nil {
+		return pipe_err
+	}
+	defer if err != nil {_ = linux.rt_sigaction(.SIGPIPE, &old_pipe, nil)}
+	blob_dir, alloc_err := strings.concatenate({cfg.data_dir, "/blobs"}, context.temp_allocator)
+	if alloc_err != nil {
+		return alloc_err
+	}
+	if store_err := store.init(&d.app.store, blob_dir); store_err != nil {
+		fmt.eprintfln("opaste: cannot open history in %s: %v", cfg.data_dir, store_err)
+		return Daemon_Error.Store_Failed
+	}
+	defer if err != nil {store.destroy(&d.app.store)}
+	d.app.index_path, alloc_err = strings.concatenate(
+		{cfg.data_dir, "/index.bin"},
+		context.allocator,
+	)
+	if alloc_err != nil {
+		return alloc_err
+	}
+	defer if err != nil {delete(d.app.index_path)}
+	if load_err := store.load_index(&d.app.store, d.app.index_path); load_err != nil {
+		if os_err, ok := load_err.(os.Error); !ok || os_err != .Not_Exist {
+			fmt.eprintfln("opaste: history index unreadable, starting empty: %v", load_err)
+		}
+	}
+	d.app.history = true
+	if cfg.capture {
+		capture_err := platform.init(&d.backend)
+		if platform_err, ok := capture_err.(platform.Platform_Error);
+		   ok && platform_err == .Protocol_Missing {
+			dir, found := gnome_extension_dir(context.temp_allocator)
+			installed := false
+			if found {
+				path, path_err := os.join_path({dir, "metadata.json"}, context.temp_allocator)
+				if path_err != nil {
+					return path_err
+				}
+				info, stat_err := os.stat(path, context.temp_allocator)
+				if stat_err == nil {
+					os.file_info_delete(info, context.temp_allocator)
+					installed = true
+				}
+			}
+			if installed {
+				fmt.eprintln("opaste: clipboard capture through the opaste GNOME extension")
+			} else {
+				fmt.eprintln(
+					"opaste: clipboard capture unavailable: Protocol_Missing; on GNOME run 'opaste gnome setup', then log out and back in",
+				)
+			}
+		} else if capture_err != nil {
+			fmt.eprintfln("opaste: clipboard capture unavailable: %v", capture_err)
+		}
+		if capture_err == nil {
+			defer if err != nil {platform.destroy(&d.backend)}
+			fd := linux.Fd(platform.wait_handle(&d.backend))
+			ev = linux.EPoll_Event {
+				events = {.IN},
+				data = {fd = fd},
+			}
+			if ctl_err := linux.epoll_ctl(epoll_fd, .ADD, fd, &ev); ctl_err != nil {
+				return ctl_err
+			}
+			d.capture = true
+		}
+	}
+	d.server = server
+	d.epoll_fd = epoll_fd
+	d.signal_fd = signal_fd
+	d.old_mask = old_mask
+	d.old_pipe = old_pipe
+	d.open = true
 	return nil
 }
 
 // Closes daemon resources and restores the previous signal mask.
 daemon_close :: proc(d: ^Daemon) {
 	if d.open {
+		platform.destroy(&d.backend)
+		store.destroy(&d.app.store)
+		delete(d.app.index_path)
+		_ = linux.rt_sigaction(.SIGPIPE, &d.old_pipe, nil)
 		_ = linux.close(d.epoll_fd)
 		_ = linux.close(d.signal_fd)
 		ipc.close_server(&d.server)
@@ -61,9 +197,9 @@ drain_signals :: proc(d: ^Daemon) -> ipc.Error {
 	buf: [SIGNALFD_SIGINFO_SIZE]byte
 	for {
 		_, err := linux.read(d.signal_fd, buf[:])
-		if err == .EINTR { continue }
-		if err == .EAGAIN { return nil }
-		if err != nil { return err }
+		if err == .EINTR {continue}
+		if err == .EAGAIN {return nil}
+		if err != nil {return err}
 		d.app.quit = true
 	}
 }
@@ -72,7 +208,7 @@ drain_signals :: proc(d: ^Daemon) -> ipc.Error {
 @(private)
 serve_connection :: proc(d: ^Daemon, conn: linux.Fd) {
 	defer _ = linux.close(conn)
-	header, _, err := ipc.read_request(conn, context.temp_allocator)
+	header, payload, err := ipc.read_request(conn, context.temp_allocator)
 	if err != nil {
 		if socket_err, ok := err.(ipc.Socket_Error); ok && socket_err == .Peer_Closed {
 			return
@@ -80,8 +216,24 @@ serve_connection :: proc(d: ^Daemon, conn: linux.Fd) {
 		fmt.eprintfln("opaste: dropped request: %v", err)
 		return
 	}
+	if header.kind == .Push_Clipboard {
+		push, decode_err := ipc.decode_push(payload)
+		if decode_err != .None {
+			fmt.eprintfln("opaste: dropped request: %v", decode_err)
+			return
+		}
+		reader: bytes.Reader
+		if event, ok := push_event(push, &reader); ok {
+			if clip_err := handle_clipboard(&d.app, event, time.time_to_unix(time.now()));
+			   clip_err != nil {
+				fmt.eprintfln("opaste: dropped clipboard item: %v", clip_err)
+			}
+		}
+		return
+	}
 	if handle_command(&d.app, header.kind) {
-		if write_err := ipc.write_status(conn, status_info(&d.app, u32(linux.getpid()))); write_err != nil {
+		if write_err := ipc.write_status(conn, status_info(&d.app, u32(linux.getpid())));
+		   write_err != nil {
 			fmt.eprintfln("opaste: dropped request: %v", write_err)
 		}
 	}
@@ -89,15 +241,34 @@ serve_connection :: proc(d: ^Daemon, conn: linux.Fd) {
 
 // Processes one blocking epoll wakeup.
 @(require_results)
-daemon_step :: proc(d: ^Daemon) -> ipc.Error {
+daemon_step :: proc(d: ^Daemon) -> Error {
 	defer free_all(context.temp_allocator)
 	events: [MAX_EVENTS]linux.EPoll_Event
 	n, err := linux.epoll_wait(d.epoll_fd, raw_data(events[:]), MAX_EVENTS, -1)
-	if err == .EINTR { return nil }
-	if err != nil { return err }
+	if err == .EINTR {return nil}
+	if err != nil {return err}
 	for i in 0 ..< n {
 		if events[i].data.fd == d.signal_fd {
-			drain_signals(d) or_return
+			if signal_err := drain_signals(d); signal_err != nil {
+				return from_ipc(signal_err)
+			}
+		} else if d.capture && events[i].data.fd == linux.Fd(platform.wait_handle(&d.backend)) {
+			clipboard_events := make([dynamic]platform.Clipboard_Event, context.temp_allocator)
+			defer delete(clipboard_events)
+			if dispatch_err := platform.dispatch(&d.backend, &clipboard_events);
+			   dispatch_err != nil {
+				fmt.eprintfln("opaste: clipboard capture stopped: %v", dispatch_err)
+				_ = linux.epoll_ctl(d.epoll_fd, .DEL, events[i].data.fd, nil)
+				platform.destroy(&d.backend)
+				d.capture = false
+			} else {
+				for event in clipboard_events {
+					if clip_err := handle_clipboard(&d.app, event, time.time_to_unix(time.now()));
+					   clip_err != nil {
+						fmt.eprintfln("opaste: dropped clipboard item: %v", clip_err)
+					}
+				}
+			}
 		} else if events[i].data.fd == d.server.fd {
 			for {
 				conn, ready, accept_err := ipc.accept(&d.server)
@@ -105,7 +276,7 @@ daemon_step :: proc(d: ^Daemon) -> ipc.Error {
 					fmt.eprintfln("opaste: dropped request: %v", accept_err)
 					break
 				}
-				if !ready { break }
+				if !ready {break}
 				serve_connection(d, conn)
 			}
 		}
@@ -115,9 +286,9 @@ daemon_step :: proc(d: ^Daemon) -> ipc.Error {
 
 // Runs the daemon until a quit command or signal arrives.
 @(require_results)
-run_daemon :: proc(addr: linux.Sock_Addr_Un) -> ipc.Error {
+run_daemon :: proc(cfg: Daemon_Config) -> Error {
 	d: Daemon
-	daemon_open(&d, addr) or_return
+	daemon_open(&d, cfg) or_return
 	defer daemon_close(&d)
 	for !d.app.quit {
 		daemon_step(&d) or_return

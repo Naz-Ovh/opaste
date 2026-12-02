@@ -1,8 +1,12 @@
 #+private
 package app
 
-import "core:testing"
 import "../ipc"
+import "../platform"
+import "../store"
+import "core:bytes"
+import "core:os"
+import "core:testing"
 
 @(test)
 test_commands :: proc(t: ^testing.T) {
@@ -13,10 +17,20 @@ test_commands :: proc(t: ^testing.T) {
 		testing.expect(t, !handle_command(&a, .Show) && a.popup_visible)
 	}
 	before := a
-	testing.expect(t, handle_command(&a, .Status) && a == before)
+	testing.expect(
+		t,
+		handle_command(&a, .Status) &&
+		a.popup_visible == before.popup_visible &&
+		a.quit == before.quit,
+	)
 	kinds := [3]ipc.Command_Kind{.Push_Clipboard, .None, .Status_Reply}
 	for kind in kinds {
-		testing.expect(t, !handle_command(&a, kind) && a == before)
+		testing.expect(
+			t,
+			!handle_command(&a, kind) &&
+			a.popup_visible == before.popup_visible &&
+			a.quit == before.quit,
+		)
 	}
 	info := status_info(&a, 123)
 	testing.expect_value(t, info, ipc.Status_Info{pid = 123, item_count = 0, popup_visible = true})
@@ -26,3 +40,197 @@ test_commands :: proc(t: ^testing.T) {
 	testing.expect(t, !handle_command(&a, .Quit) && a.quit)
 }
 
+
+// Captures and reloads clipboard history.
+@(test)
+test_clipboard_history :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp("", "app-history-", context.allocator)
+	testing.expect(t, err == nil)
+	if err != nil {
+		return
+	}
+	defer delete(dir)
+	defer _ = os.remove_all(dir)
+	a: App
+	testing.expect(t, store.init(&a.store, dir) == nil)
+	defer store.destroy(&a.store)
+	a.history = true
+	a.index_path, err = os.join_path({dir, "index.bin"}, context.allocator)
+	testing.expect(t, err == nil)
+	defer delete(a.index_path)
+	texts := [3]string{"a", "a", "b"}
+	for text, i in texts {
+		testing.expect(t, handle_clipboard(&a, platform.Text_Copied{text = text}, 1) == nil)
+		if i == 1 {
+			testing.expect_value(t, store.count(&a.store), 1)
+		}
+	}
+	testing.expect_value(t, store.count(&a.store), 2)
+	reader: bytes.Reader
+	payload: string = "image data"
+	stream := bytes.reader_init(&reader, transmute([]byte)payload)
+	testing.expect(
+		t,
+		handle_clipboard(&a, platform.Blob_Copied{mime = "image/png", source = stream}, 2) == nil,
+	)
+	testing.expect_value(t, store.count(&a.store), 3)
+	meta, _, found := store.get(&a.store, store.ordered(&a.store)[0])
+	testing.expect(t, found && meta.kind == .Image)
+	fresh: store.Store
+	testing.expect(t, store.init(&fresh, dir) == nil)
+	defer store.destroy(&fresh)
+	testing.expect(t, store.load_index(&fresh, a.index_path) == nil)
+	testing.expect_value(t, store.count(&fresh), 3)
+	testing.expect(t, handle_clipboard(&a, platform.Toggle_Popup{}, 3) == nil && a.popup_visible)
+	testing.expect(t, handle_clipboard(&a, platform.Quit_Requested{}, 3) == nil && a.quit)
+	testing.expect_value(t, status_info(&a, 123).item_count, 3)
+	a.history = false
+	testing.expect(t, handle_clipboard(&a, platform.Text_Copied{text = "c"}, 4) == nil)
+	testing.expect_value(t, store.count(&a.store), 3)
+}
+
+@(test)
+test_push_clipboard :: proc(t: ^testing.T) {
+	reader: bytes.Reader
+	for mime in ([3]string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"}) {
+		ev, ok := push_event({mime = mime, data = transmute([]byte)string("hello")}, &reader)
+		text, is_text := ev.(platform.Text_Copied)
+		testing.expect(t, ok && is_text && text.mime == mime && text.text == "hello")
+	}
+	png := [3]byte{1, 2, 3}
+	ev, ok := push_event({mime = "image/png", data = png[:]}, &reader)
+	blob, is_blob := ev.(platform.Blob_Copied)
+	testing.expect(t, ok && is_blob && blob.mime == "image/png")
+	_, ok = push_event({mime = "text/html", data = png[:]}, &reader)
+	testing.expect(t, !ok)
+	dir, err := os.make_directory_temp("", "app-push-", context.allocator)
+	testing.expect(t, err == nil)
+	if err != nil {
+		return
+	}
+	defer delete(dir)
+	defer _ = os.remove_all(dir)
+	a: App
+	testing.expect(t, store.init(&a.store, dir) == nil)
+	defer store.destroy(&a.store)
+	a.history = true
+	text_ev, text_ok := push_event(
+		{mime = "text/plain", data = transmute([]byte)string("hello")},
+		&reader,
+	)
+	testing.expect(t, text_ok && handle_clipboard(&a, text_ev, 1) == nil)
+	testing.expect_value(t, store.count(&a.store), 1)
+	image_ev, image_ok := push_event({mime = "image/png", data = png[:]}, &reader)
+	testing.expect(t, image_ok && handle_clipboard(&a, image_ev, 2) == nil)
+	testing.expect_value(t, store.count(&a.store), 2)
+	meta, _, found := store.get(&a.store, store.ordered(&a.store)[0])
+	testing.expect(t, found && meta.kind == .Image && meta.size == 3)
+}
+
+when ODIN_OS == .Linux {
+	@(test)
+	test_gnome_files :: proc(t: ^testing.T) {
+		dir, err := os.make_directory_temp("", "app-gnome-", context.allocator)
+		if !testing.expect(t, err == nil) {
+			return
+		}
+		defer delete(dir)
+		defer _ = os.remove_all(dir)
+		ext, pe := os.join_path({dir, "nested", "extension"}, context.allocator)
+		if !testing.expect(t, pe == nil) {
+			return
+		}
+		defer delete(ext)
+		testing.expect(t, install_extension_files(ext) == nil)
+		testing.expect(t, install_extension_files(ext) == nil)
+		contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
+		for name, i in ([2]string{"metadata.json", "extension.js"}) {
+			path, e := os.join_path({ext, name}, context.allocator)
+			if !testing.expect(t, e == nil) {
+				return
+			}
+			defer delete(path)
+			data, re := os.read_entire_file(path, context.allocator)
+			if testing.expect(t, re == nil) {
+				defer delete(data)
+				testing.expect_value(t, string(data), contents[i])
+			}
+			info, se := os.stat(path, context.allocator)
+			if testing.expect(t, se == nil) {
+				defer os.file_info_delete(info, context.allocator)
+				testing.expect_value(t, info.mode, os.perm(0o644))
+			}
+		}
+		testing.expect(t, GNOME_EXTENSION_UUID == "opaste@opaste")
+		testing.expect(
+			t,
+			bytes.contains(
+				transmute([]byte)GNOME_METADATA,
+				transmute([]byte)string("\"uuid\": \"opaste@opaste\""),
+			),
+		)
+		testing.expect(t, remove_extension_files(ext) == nil)
+		_, se := os.stat(ext, context.allocator)
+		testing.expect(t, se == .Not_Exist)
+		testing.expect(t, remove_extension_files(ext) == nil)
+		config, ce := os.join_path({dir, "config"}, context.allocator)
+		if !testing.expect(t, ce == nil) {
+			return
+		}
+		defer delete(config)
+		icon, ie := os.join_path({config, GNOME_ICON_FILE}, context.allocator)
+		if !testing.expect(t, ie == nil) {
+			return
+		}
+		defer delete(icon)
+		testing.expect(t, set_gnome_icon(config, true) == nil)
+		testing.expect(t, set_gnome_icon(config, true) == nil)
+		info, stat_err := os.stat(icon, context.allocator)
+		if testing.expect(t, stat_err == nil) {
+			defer os.file_info_delete(info, context.allocator)
+			testing.expect_value(t, info.mode, os.perm(0o644))
+			testing.expect_value(t, info.size, 0)
+		}
+		testing.expect(t, set_gnome_icon(config, false) == nil)
+		_, stat_err = os.stat(icon, context.allocator)
+		testing.expect(t, stat_err == .Not_Exist)
+		testing.expect(t, set_gnome_icon(config, false) == nil)
+	}
+}
+
+when ODIN_OS == .Linux {
+	@(test)
+	test_edit_gsettings_list :: proc(t: ^testing.T) {
+		cases := []struct {
+			input:    string,
+			present:  bool,
+			expected: string,
+			changed:  bool,
+		} {
+			{"@as []", true, "['opaste@opaste']", true},
+			{"['a', 'b']", true, "['a', 'b', 'opaste@opaste']", true},
+			{"['a', 'opaste@opaste']", true, "['a', 'opaste@opaste']", false},
+			{"['a', 'opaste@opaste', 'b']", false, "['a', 'b']", true},
+			{"['opaste@opaste']", false, "@as []", true},
+			{"['a']", false, "['a']", false},
+			{" \n [ 'a' , 'b' ] \n", true, "['a', 'b', 'opaste@opaste']", true},
+			{"['opaste@opaste', 'opaste@opaste']", false, "@as []", true},
+		}
+		for c in cases {
+			value, changed, ok := edit_gsettings_list(
+				c.input,
+				GNOME_EXTENSION_UUID,
+				c.present,
+				context.allocator,
+			)
+			testing.expect(t, ok)
+			testing.expect_value(t, value, c.expected)
+			testing.expect_value(t, changed, c.changed)
+			if value != "@as []" {delete(value)}
+		}
+		for input in ([4]string{"invalid", "['a',]", "[a]", "['a'] trailing"}) {
+			_, _, ok := edit_gsettings_list(input, GNOME_EXTENSION_UUID, true, context.allocator)
+			testing.expect(t, !ok)
+		}
+	}
+}

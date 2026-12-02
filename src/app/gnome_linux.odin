@@ -1,0 +1,162 @@
+package app
+
+import "core:fmt"
+import "core:io"
+import "core:os"
+import "core:strings"
+
+GNOME_METADATA :: #load("../../gnome/metadata.json", string)
+GNOME_EXTENSION :: #load("../../gnome/extension.js", string)
+
+// Installs the embedded extension files using atomic replacement.
+@(require_results)
+install_extension_files :: proc(ext_dir: string) -> Error {
+	if err := os.make_directory_all(ext_dir); err != nil && err != .Exist {
+		return err
+	}
+	names := [2]string{"metadata.json", "extension.js"}
+	contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
+	for name, i in names {
+		path, e := os.join_path({ext_dir, name}, context.temp_allocator)
+		if e != nil {
+			return e
+		}
+		tmp, te := strings.concatenate({path, ".tmp"}, context.temp_allocator)
+		if te != nil {
+			return te
+		}
+		file, oe := os.open(tmp, {.Write, .Create, .Trunc}, os.perm(0o644))
+		if oe != nil {
+			return oe
+		}
+		n, we := os.write(file, transmute([]byte)contents[i])
+		ce := os.close(file)
+		if we != nil {
+			return we
+		}
+		if n != len(contents[i]) {
+			return os.Error(io.Error.Short_Write)
+		}
+		if ce != nil {
+			return ce
+		}
+		if re := os.rename(tmp, path); re != nil {
+			return re
+		}
+	}
+	return nil
+}
+
+// Removes the installed extension directory.
+@(require_results)
+remove_extension_files :: proc(ext_dir: string) -> Error {
+	err := os.remove_all(ext_dir)
+	if err == .Not_Exist {
+		return nil
+	}
+	return err
+}
+
+// Changes the extension's optional panel icon flag.
+@(require_results)
+set_gnome_icon :: proc(config_dir: string, enabled: bool) -> Error {
+	path, err := os.join_path({config_dir, GNOME_ICON_FILE}, context.temp_allocator)
+	if err != nil {
+		return err
+	}
+	if enabled {
+		if e := os.make_directory_all(config_dir); e != nil && e != .Exist {
+			return e
+		}
+		file, e := os.open(path, {.Write, .Create, .Excl}, os.perm(0o644))
+		if e == .Exist {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		return os.close(file)
+	}
+	e := os.remove(path)
+	if e == .Not_Exist {
+		return nil
+	}
+	return e
+}
+
+// Runs the GNOME extension management tool.
+@(require_results)
+gnome_extensions_tool :: proc(action: string) -> (ok: bool, message: string) {
+	state, _, stderr, err := os.process_exec(
+		{command = {"gnome-extensions", action, GNOME_EXTENSION_UUID}},
+		context.temp_allocator,
+	)
+	if err != nil {
+		return false, fmt.tprintf("%v", err)
+	}
+	message = string(stderr)
+	if i := strings.index_byte(message, '\n'); i >= 0 {
+		message = message[:i]
+	}
+	return state.exited && state.exit_code == 0, message
+}
+
+// Installs and enables the GNOME extension.
+@(require_results)
+gnome_setup :: proc() -> Error {
+	dir, ok := gnome_extension_dir(context.temp_allocator)
+	if !ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	if err := install_extension_files(dir); err != nil {
+		return err
+	}
+	config, found := config_dir(context.temp_allocator)
+	if !found {
+		return Daemon_Error.No_Data_Dir
+	}
+	// The extension watches a file in this folder; a missing folder makes GLib poll for it.
+	if err := os.make_directory_all(config); err != nil && err != .Exist {
+		return err
+	}
+	message, enabled := update_gsettings_list("enabled-extensions", true)
+	if enabled {
+		message, enabled = update_gsettings_list("disabled-extensions", false)
+	}
+	if enabled {
+		message, enabled = gsettings("get", "disable-user-extensions")
+		if enabled && strings.trim_space(message) == "true" {
+			message, enabled = gsettings("set", "disable-user-extensions", "false")
+			if enabled {
+				fmt.eprintln("opaste: turned on GNOME user extensions")
+			}
+		}
+	}
+	if !enabled {
+		fmt.eprintfln("opaste: GNOME extension installed, but enabling it failed: %s", message)
+		return Daemon_Error.Gnome_Enable_Failed
+	}
+	return nil
+}
+
+// Disables and removes the GNOME extension.
+@(require_results)
+gnome_remove :: proc() -> Error {
+	_, _ = gnome_extensions_tool("disable")
+	_, _ = update_gsettings_list("enabled-extensions", false)
+	dir, ok := gnome_extension_dir(context.temp_allocator)
+	if !ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	return remove_extension_files(dir)
+}
+
+// Changes the panel icon setting in the default configuration directory.
+@(require_results)
+gnome_icon :: proc(enabled: bool) -> Error {
+	dir, ok := config_dir(context.temp_allocator)
+	if !ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	return set_gnome_icon(dir, enabled)
+}

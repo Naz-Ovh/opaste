@@ -27,6 +27,21 @@ The [platform package](../../src/platform/platform.odin) defines OS-agnostic cli
 | `dispatch` | Drain ready input and append clipboard events. | Events use `context.temp_allocator`; blob readers remain valid until the next dispatch. |
 | `set_clipboard` | Take selection ownership and serve the supplied MIME type and data. | The backend copies `mime` and `data`; the caller may free them as soon as the call returns. |
 
+## Linux data-control backend
+
+The Linux backend prefers `ext-data-control-v1` and falls back to `zwlr-data-control-v1`. Both managers and the first seat are bound at version 1. GNOME without either protocol returns `Protocol_Missing`.
+
+Startup requests the registry and a synchronization callback, then collects globals until the callback completes. It binds the seat and preferred manager, creates the data device, and registers the display socket in a nested epoll instance. IDs are assigned in order: registry 2, callback 3, seat 4, manager 5, and device 6.
+
+The backend tracks up to eight offers and destroys obsolete offers when a tracked selection arrives. It skips selections marked `application/x-opaste-owned` or `x-kde-passwordManagerHint`. Otherwise it prefers UTF-8 text, `UTF8_STRING`, plain text, then PNG. A cleared selection cancels the active incoming transfer.
+
+Incoming and outgoing pipes are nonblocking and are registered with the nested epoll descriptor returned to the daemon. Incoming data is capped at 64 MiB. PNG data is exposed through a reader backed by the backend's buffer, valid until the next dispatch. The Wayland client's bounded flush may wait for socket writability when its output buffer is full.
+
+For text selections, `set_clipboard` advertises `text/plain;charset=utf-8`, `text/plain`, `UTF8_STRING`, `TEXT`, and `STRING`; other selections advertise their supplied MIME type. Every source also advertises the owned marker.
+
+A missing display maps to `No_Display`. Other Wayland and system errors map to `Connection_Lost`, while allocator errors pass through. Individual pipe failures cancel their transfers without stopping the daemon. The host process must ignore SIGPIPE so that writing to a closed pipe yields EPIPE.
+
 ## Adding a backend
 
 Create `platform_<os>.odin` and define `Backend` and all five procedures with the exact signatures documented in [src/platform/platform.odin](../../src/platform/platform.odin). Keep OS types out of `platform.odin`. The Linux backend is Wayland-only.
+

@@ -48,7 +48,7 @@ Wayland compositors fall into two groups for background clipboard access and cen
 
 ### B. GNOME Wayland (Mutter, e.g., Ubuntu GNOME)
 - **Protocol limitation:** GNOME's Mutter intentionally omits both `ext-data-control-v1` and `zwlr-layer-shell-v1` for focus-security reasons.
-- **Zero-X11 solution:** Pair the Odin daemon with a tiny, optional GNOME Shell extension bridge (~50 lines of JS). The bridge listens to `Meta.Selection` (`owner-changed`) and forwards clipboard updates and shortcut toggles over `$XDG_RUNTIME_DIR/opaste.sock`.
+- **GNOME bridge:** A tiny opaste Shell extension forwards copies with an optional panel icon. X11 remains banned. See [GNOME capture](feature/gnome.md).
 - **Centered popup:** Use a standard `xdg-shell` toplevel window sized and focused as a centered dialog.
 
 Both adapters emit the exact same OS-agnostic `Clipboard_Event` union into the core application loop.
@@ -103,8 +103,10 @@ src/
 │   └── persist.odin        # Crash-safe atomic index load/save
 ├── platform/
 │   ├── platform.odin       # OS-agnostic Clipboard_Event union & Backend interface
-│   ├── platform_linux.odin # epoll loop + Wayland data-control / GNOME bridge
-│   └── wayland_linux.odin  # Isolated libwayland-client & xkbcommon FFI bindings
+│   └── platform_linux.odin # Wayland data-control backend
+├── wayland/
+│   ├── wire.odin           # OS-free Wayland wire encoding and decoding
+│   └── connection_linux.odin # Socket, SCM_RIGHTS fd passing, ids, events
 ├── ipc/
 │   ├── ipc.odin            # Minimal binary IPC message definitions
 │   └── ipc_linux.odin      # Unix socket ($XDG_RUNTIME_DIR/opaste.sock) server/client
@@ -123,11 +125,11 @@ Future Windows (`*_windows.odin`) and macOS (`*_darwin.odin`) backends drop into
 Per project rules, no external dependency is installed without user approval.
 
 - **Included with Odin (zero installs):** `core:sys/linux`, `core:mem/virtual`, `core:container/*`, `core:hash/xxhash`, `core:os`, `core:io`, `core:dynlib`, `vendor:stb/truetype`.
-- **Linux runtime libraries (already present on Wayland systems):** Loaded dynamically via `core:dynlib` (`libwayland-client.so.0`, `libxkbcommon.so.0`), avoiding mandatory `-dev` header packages.
 
-### Decisions to Confirm Before Phase 1
-1. **Wayland transport:** Load `libwayland-client.so.0` via `core:dynlib` (standard, minimal code) vs. pure Odin Wayland wire protocol directly over the Unix socket (zero C libraries, more protocol code).
-2. **GNOME bridge:** Include the optional ~50-line GNOME Shell extension under `contrib/gnome-extension/` so Ubuntu GNOME works natively without X11.
+### Decisions (settled 2026-12-02)
+1. **Wayland transport:** The daemon speaks the Wayland wire protocol in pure Odin (`src/wayland/`, see `docs/code/wayland.md`). It does not load libwayland-client or libffi, which gives the lowest RSS and a single fd in `epoll`. Only `libxkbcommon.so.0` is still loaded with `core:dynlib`, for popup keyboard decoding in Phase 4.
+
+2. **GNOME:** The tiny bridge extension forwards copies and offers an optional icon; X11 remains banned. See [GNOME capture](feature/gnome.md).
 
 ---
 
@@ -135,5 +137,6 @@ Per project rules, no external dependency is installed without user approval.
 
 1. **Phase 1 — Core Store (`src/store/`):** `handle_map` + `#soa` metadata, `xxhash` deduplication, fuzzy filter, disk spill, atomic persistence, and zero-leak `@(test)` coverage.
 2. **Phase 2 — IPC & Idle Daemon (`src/ipc/`, `src/main.odin`):** `epoll_wait` daemon + `opaste toggle` CLI proving `0%` idle CPU and `<2 MB` idle RSS.
-3. **Phase 3 — Linux Wayland Capture (`src/platform/`):** `ext-data-control-v1` / `zwlr-data-control-v1` backend plus the optional GNOME Shell bridge.
+3. **Phase 3 — Linux Wayland Capture (`src/platform/`):** Data-control backend and GNOME bridge extension with an optional icon.
 4. **Phase 4 — Lazy Centered Popup (`src/ui/`):** `wl_shm` software renderer, `stb/truetype` text, `xkbcommon` keyboard navigation, and verified post-hide RSS decommit.
+

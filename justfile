@@ -49,6 +49,12 @@ run *args: build
 size: release
 	ls -lh build/{{bin}}
 
+# Build the release binary and copy it to ~/.local/bin.
+install: release
+	mkdir -p ~/.local/bin
+	install -m 0755 build/{{bin}} ~/.local/bin/{{bin}}
+	@echo "installed ~/.local/bin/{{bin}}; restart a running daemon to use it"
+
 # Remove build artifacts.
 clean:
 	rm -rf build

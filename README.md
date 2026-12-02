@@ -45,6 +45,7 @@ just run toggle    # build a debug binary and run a subcommand
 | `just run <args>` | Debug build, then run it. |
 | `just release` | Size-optimized release build (`-o:size -lto:thin`). |
 | `just size` | Release build, then print the binary size. |
+| `just install` | Release build, then copy it to `~/.local/bin/opaste`. |
 | `just clean` | Delete `build/`. |
 
 If `odinfmt` is not on your `PATH`, point `just` at it: `ODINFMT=/path/to/odinfmt just fmt`.
@@ -80,3 +81,5 @@ odinfmt.json         Formatter config
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first. It applies to people as well as agents. Every change must pass `just check` and `just test`, and the hook enforces both.
+
+GNOME commands: `opaste gnome setup`, `opaste gnome remove`, `opaste gnome icon on`, and `opaste gnome icon off`. See [GNOME capture](docs/feature/gnome.md).

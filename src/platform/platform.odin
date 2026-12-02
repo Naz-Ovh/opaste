@@ -31,11 +31,11 @@ Clipboard_Event :: union {
 
 // Domain failures of a platform backend.
 Platform_Error :: enum u8 {
-	None,             // No platform error.
-	No_Display,       // No compositor or display to connect to.
+	None, // No platform error.
+	No_Display, // No compositor or display to connect to.
 	Protocol_Missing, // The compositor lacks a required protocol.
-	Connection_Lost,  // The display connection dropped.
-	Offer_Failed,     // Reading or serving a selection failed.
+	Connection_Lost, // The display connection dropped.
+	Offer_Failed, // Reading or serving a selection failed.
 }
 
 // Every failure a platform backend procedure can return.

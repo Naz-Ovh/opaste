@@ -1,10 +1,10 @@
 package main
 
+import "./app"
+import "./ipc"
 import "core:fmt"
 import "core:mem"
 import "core:os"
-import "./app"
-import "./ipc"
 
 // Subcommands of the single opaste binary; the zero value means "unknown".
 Command :: enum u8 {
@@ -13,15 +13,22 @@ Command :: enum u8 {
 	Toggle,
 	Quit,
 	Status,
+	Gnome_Setup,
+	Gnome_Remove,
+	Gnome_Icon_On,
+	Gnome_Icon_Off,
 }
 
 USAGE :: `usage: opaste <command>
 
 commands:
-  daemon   run the background clipboard daemon
-  toggle   show or hide the popup (bind this to a shortcut)
-  quit     stop the daemon
-  status   show whether the daemon is running
+  daemon             run the background clipboard daemon
+  toggle             show or hide the popup (bind this to a shortcut)
+  quit               stop the daemon
+  status             show whether the daemon is running
+  gnome setup        install the GNOME extension (log out and in after)
+  gnome remove       remove the GNOME extension
+  gnome icon on|off  show or hide its panel icon
 `
 
 // Maps a CLI word to its Command, or .None when the word is unknown.
@@ -61,26 +68,78 @@ report_error :: proc(command: string, err: ipc.Error) -> int {
 	return 1
 }
 
+// Parses the complete command line without the program name.
+@(require_results)
+parse_args :: proc(args: []string) -> Command {
+	if len(args) == 1 {
+		return parse_command(args[0])
+	}
+	if len(args) == 2 && args[0] == "gnome" {
+		switch args[1] {
+		case "setup":
+			return .Gnome_Setup
+		case "remove":
+			return .Gnome_Remove
+		}
+	}
+	if len(args) == 3 && args[0] == "gnome" && args[1] == "icon" {
+		switch args[2] {
+		case "on":
+			return .Gnome_Icon_On
+		case "off":
+			return .Gnome_Icon_Off
+		}
+	}
+	return .None
+}
+
 // Dispatches CLI arguments (without the program name) and returns the exit code.
 @(require_results)
 run :: proc(args: []string) -> int {
 	defer free_all(context.temp_allocator)
-	command := parse_command(args[0]) if len(args) == 1 else .None
+	command := parse_args(args)
 	switch command {
 	case .None:
 		fmt.eprint(USAGE)
 		return 2
 	case .Daemon:
-		if err := app.daemon(); err != nil { return report_error("daemon", err) }
+		if err := app.daemon(); err != nil {return report_app_error("daemon", err)}
+	case .Gnome_Setup:
+		if err := app.gnome_setup(); err != nil {
+			return report_app_error("gnome", err)
+		}
+		fmt.println(
+			"opaste: GNOME extension installed and enabled. Log out and back in once so GNOME Shell loads it.",
+		)
+	case .Gnome_Remove:
+		if err := app.gnome_remove(); err != nil {
+			return report_app_error("gnome", err)
+		}
+		fmt.println("opaste: GNOME extension removed.")
+	case .Gnome_Icon_On, .Gnome_Icon_Off:
+		enabled := command == .Gnome_Icon_On
+		if err := app.gnome_icon(enabled); err != nil {
+			return report_app_error("gnome", err)
+		}
+		if enabled {
+			fmt.println("opaste: GNOME panel icon shown.")
+		} else {
+			fmt.println("opaste: GNOME panel icon hidden.")
+		}
 	case .Toggle:
-		if err := app.send(.Toggle); err != nil { return report_error("toggle", err) }
+		if err := app.send(.Toggle); err != nil {return report_error("toggle", err)}
 	case .Quit:
-		if err := app.send(.Quit); err != nil { return report_error("quit", err) }
+		if err := app.send(.Quit); err != nil {return report_error("quit", err)}
 	case .Status:
 		info, err := app.query_status()
-		if err != nil { return report_error("status", err) }
+		if err != nil {return report_error("status", err)}
 		visibility := "visible" if info.popup_visible else "hidden"
-		fmt.printf("opaste: running (pid %d), popup %s, %d items\n", info.pid, visibility, info.item_count)
+		fmt.printf(
+			"opaste: running (pid %d), popup %s, %d items\n",
+			info.pid,
+			visibility,
+			info.item_count,
+		)
 	}
 	return 0
 }
