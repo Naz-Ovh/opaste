@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>opaste README banner</title>
+<style>
+	/* Transparent, so it sits on GitHub's page; open with #light or #dark for that theme's text color. */
+	/* Sora (SIL Open Font License, see design/fonts/OFL.txt) is the wordmark font. */
+	@font-face { font-family: "Sora"; src: url("../fonts/Sora.ttf"); }
+	:root { --amber: #e5a50a; }
+	body.light { --text: #1a1a1a; --amber: #c78a00; }
+	body.dark { --text: #f2f2f2; }
+	* { margin: 0; padding: 0; box-sizing: border-box; }
+	html, body { width: 1600px; height: 400px; background: transparent; }
+	body {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 56px;
+		font-family: "Sora", sans-serif;
+		-webkit-font-smoothing: antialiased;
+		color: var(--text);
+	}
+	.icon { width: 300px; height: 300px; display: block; }
+	h1 { font-size: 160px; line-height: .9; font-weight: 800; letter-spacing: -.05em; margin-left: -6px; }
+	h2 { margin-top: 18px; font-size: 54px; line-height: 1.05; font-weight: 600; letter-spacing: -.03em; color: var(--amber); }
+</style>
+</head>
+<body>
+<script>document.body.className = location.hash.slice(1) || "light"</script>
+<img class="icon" src="../logo/opaste-icon.svg" alt="">
+<div>
+	<h1>opaste</h1>
+	<h2>Clipboard manager.</h2>
+</div>
+</body>
+</html>

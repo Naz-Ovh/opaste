@@ -1,10 +1,55 @@
-# opaste
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/social/readme-banner-dark.png">
+    <img src="design/social/readme-banner-light.png" alt="opaste, clipboard manager" width="100%">
+  </picture>
+</p>
 
-An ultra-lightweight, Wayland-first clipboard manager written in Odin.
+<p align="center">
+  <a href="https://github.com/Naz-Ovh/opaste/releases/latest"><img src="https://img.shields.io/github/v/release/Naz-Ovh/opaste?style=flat-square&color=e5a50a&labelColor=1a1a1a&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Linux-Wayland-e5a50a?style=flat-square&labelColor=1a1a1a" alt="Linux, Wayland">
+  <a href="https://odin-lang.org"><img src="https://img.shields.io/badge/written%20in-Odin-3882d2?style=flat-square&labelColor=1a1a1a" alt="Written in Odin"></a>
+</p>
 
-A background daemon records your clipboard history. A global shortcut opens a centered, keyboard-driven popup where you can search, pin, delete, and paste entries.
+<p align="center"><b>A blazingly fast, lightweight clipboard manager for Wayland, written in Odin.</b></p>
 
-> **Status:** pre-alpha. The clipboard store (Phase 1) and IPC daemon (Phase 2: `daemon`, `toggle`, `quit`, `status`) exist; Wayland capture (Phase 3) is next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-phased-roadmap).
+A background daemon records your clipboard history. Press **Super+V** to open a centered, keyboard-driven popup where you can search, pin, delete, and copy entries.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Naz-Ovh/opaste/main/install.sh | bash
+```
+
+The installer downloads the latest release for Linux x86-64 and asks where to put it: `/usr/bin/opaste`, or `~/.local/bin/opaste` without sudo. You need a Wayland session.
+
+- **GNOME:** the installer runs `opaste gnome setup`. It installs a small capture extension, binds Super+V, and starts the daemon at login. Log out and back in once.
+- **Sway, Hyprland, KWin, Niri, COSMIC:** start `opaste daemon` at login and bind a key to `opaste toggle`. For Sway: `bindsym $mod+v exec opaste toggle`.
+
+Pass options after `bash -s --`. For example, `--user` installs to your home folder without asking, and a version installs that release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Naz-Ovh/opaste/main/install.sh | bash -s -- --user v0.1.1
+```
+
+## Usage
+
+- **Super+V** opens the popup. Type to search, and use the arrow keys to move.
+- **Enter** copies the selected entry; paste it with **Ctrl+V** in your app. **Esc** closes the popup.
+- Pin and delete entries from the keyboard. Images show a thumbnail.
+
+| Command | What it does |
+| :--- | :--- |
+| `opaste toggle` | Show or hide the popup, starting the daemon if needed |
+| `opaste status` | Show whether the daemon is running and how many items it holds |
+| `opaste quit` | Stop the daemon |
+| `opaste gnome setup` | Install the GNOME extension, Super+V and autostart; safe to run again |
+| `opaste gnome remove` | Remove all of the above |
+| `opaste gnome icon on` / `off` | Show or hide the panel icon |
+
+See the [popup guide](docs/feature/popup.md) and [GNOME capture](docs/feature/gnome.md) for details.
+
+> **Status:** early release. Capture works on compositors with the data-control protocol, and on GNOME through a small Shell extension. See the [roadmap](docs/ARCHITECTURE.md#8-phased-roadmap).
 
 ## Goals
 
@@ -13,7 +58,9 @@ A background daemon records your clipboard history. A global shortcut opens a ce
 - **Wayland only on Linux.** No X11 code, fallbacks, or dependencies.
 - **Cross-platform core.** OS-specific code sits behind `_linux.odin` / `_windows.odin` / `_darwin.odin` files.
 
-## Requirements
+## Building from source
+
+### Requirements
 
 | Tool | Purpose | Notes |
 | :--- | :--- | :--- |
@@ -25,17 +72,17 @@ A background daemon records your clipboard history. A global shortcut opens a ce
 | `odinfmt` | Formatter | Ships with [ols](https://github.com/DanielGavin/ols). |
 | `patchelf` | Release post-link step | `just release` removes `libm.so.6`, which the Odin linker always adds and opaste never calls. Distro package `patchelf`. |
 
-## Getting started
+### Getting started
 
 ```sh
-git clone <repo-url> opaste && cd opaste
+git clone https://github.com/Naz-Ovh/opaste.git && cd opaste
 lefthook install   # enable the pre-commit hook (once per clone)
 just check         # strict vet gate
 just test          # unit tests
 just run toggle    # build a debug binary and run a subcommand
 ```
 
-## Commands
+### Commands
 
 | Command | What it does |
 | :--- | :--- |
@@ -51,7 +98,7 @@ just run toggle    # build a debug binary and run a subcommand
 
 If `odinfmt` is not on your `PATH`, point `just` at it: `ODINFMT=/path/to/odinfmt just fmt`. The same works for `PATCHELF`.
 
-## Pre-commit hook
+### Pre-commit hook
 
 [lefthook.yml](lefthook.yml) runs three jobs in order and stops at the first failure:
 
@@ -61,7 +108,7 @@ If `odinfmt` is not on your `PATH`, point `just` at it: `ODINFMT=/path/to/odinfm
 
 The board therefore travels with the code, and a commit's history shows how tasks moved alongside it.
 
-## Project layout
+### Project layout
 
 ```text
 src/                 Odin sources (package main for now; packages split per the architecture)
@@ -82,5 +129,3 @@ odinfmt.json         Formatter config
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) first. It applies to people as well as agents. Every change must pass `just check` and `just test`, and the hook enforces both.
-
-GNOME commands: `opaste gnome setup`, `opaste gnome remove`, `opaste gnome icon on`, and `opaste gnome icon off`. See [GNOME capture](docs/feature/gnome.md).
