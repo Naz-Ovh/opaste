@@ -199,6 +199,16 @@ clear_unpinned :: proc(s: ^Store) -> Error {
 	return nil
 }
 
+// Moves a live entry to the front and refreshes its timestamp.
+@(require_results)
+promote :: proc(s: ^Store, h: Clip_Handle, timestamp: i64) -> bool {
+	if !hm.is_valid(&s.slots, h) {
+		return false
+	}
+	touch(s, h, timestamp)
+	return true
+}
+
 // Arena bytes held by one entry; an inline preview is a view into its text.
 @(private)
 owned_bytes :: proc(meta: Clip_Meta, text: string) -> int {

@@ -119,14 +119,29 @@ gnome_setup :: proc() -> Error {
 	if err := os.make_directory_all(config); err != nil && err != .Exist {
 		return err
 	}
-	message, enabled := update_gsettings_list("enabled-extensions", true)
+	message, enabled := update_gsettings_list(
+		"org.gnome.shell",
+		"enabled-extensions",
+		GNOME_EXTENSION_UUID,
+		true,
+	)
 	if enabled {
-		message, enabled = update_gsettings_list("disabled-extensions", false)
+		message, enabled = update_gsettings_list(
+			"org.gnome.shell",
+			"disabled-extensions",
+			GNOME_EXTENSION_UUID,
+			false,
+		)
 	}
 	if enabled {
-		message, enabled = gsettings("get", "disable-user-extensions")
+		message, enabled = gsettings("get", "org.gnome.shell", "disable-user-extensions")
 		if enabled && strings.trim_space(message) == "true" {
-			message, enabled = gsettings("set", "disable-user-extensions", "false")
+			message, enabled = gsettings(
+				"set",
+				"org.gnome.shell",
+				"disable-user-extensions",
+				"false",
+			)
 			if enabled {
 				fmt.eprintln("opaste: turned on GNOME user extensions")
 			}
@@ -136,14 +151,40 @@ gnome_setup :: proc() -> Error {
 		fmt.eprintfln("opaste: GNOME extension installed, but enabling it failed: %s", message)
 		return Daemon_Error.Gnome_Enable_Failed
 	}
+	message, enabled = gnome_shortcut_setup()
+	if !enabled {
+		fmt.eprintfln("opaste: GNOME extension enabled, but setting Super+V failed: %s", message)
+		return Daemon_Error.Gnome_Shortcut_Failed
+	}
+	path, path_ok := autostart_path(context.temp_allocator)
+	if !path_ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	if write_err := write_autostart(path); write_err != nil {
+		fmt.eprintfln("opaste: could not write the login autostart entry: %v", write_err)
+		return Daemon_Error.Autostart_Failed
+	}
 	return nil
 }
 
 // Disables and removes the GNOME extension.
 @(require_results)
 gnome_remove :: proc() -> Error {
+	gnome_shortcut_remove()
+	path, found := autostart_path(context.temp_allocator)
+	if !found {
+		return Daemon_Error.No_Data_Dir
+	}
+	if err := remove_autostart(path); err != nil {
+		return err
+	}
 	_, _ = gnome_extensions_tool("disable")
-	_, _ = update_gsettings_list("enabled-extensions", false)
+	_, _ = update_gsettings_list(
+		"org.gnome.shell",
+		"enabled-extensions",
+		GNOME_EXTENSION_UUID,
+		false,
+	)
 	dir, ok := gnome_extension_dir(context.temp_allocator)
 	if !ok {
 		return Daemon_Error.No_Data_Dir

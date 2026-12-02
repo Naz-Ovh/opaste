@@ -4,6 +4,8 @@ import "../ipc"
 import "../platform"
 import "../store"
 import "core:bytes"
+import "core:fmt"
+import vmem "core:mem/virtual"
 import "core:strings"
 
 // Daemon startup failures.
@@ -12,15 +14,21 @@ Daemon_Error :: enum u8 {
 	No_Data_Dir, // No user data directory is available.
 	Store_Failed, // History initialization failed.
 	Gnome_Enable_Failed, // Enabling the installed GNOME extension failed.
+	Gnome_Shortcut_Failed, // Setting up the GNOME shortcut failed.
+	Autostart_Failed, // Writing the login autostart entry failed.
+	Popup_Failed, // Opening the popup window or its text engine failed.
 }
 
 // App holds the daemon's command state.
 App :: struct {
-	store:         store.Store,
-	index_path:    string,
-	history:       bool,
-	popup_visible: bool,
-	quit:          bool,
+	// The token from the last toggle; the popup consumes it.
+	activation_token:     [ipc.MAX_TOKEN]byte,
+	activation_token_len: int,
+	store:                store.Store,
+	index_path:           string,
+	history:              bool,
+	popup_visible:        bool,
+	quit:                 bool,
 }
 
 // Applies a command and reports whether a status reply is required.
@@ -38,7 +46,13 @@ handle_command :: proc(a: ^App, kind: ipc.Command_Kind) -> (reply_status: bool) 
 	case .Status:
 		return true
 	case .Push_Clipboard:
-	case .None, .Status_Reply:
+	case .None,
+	     .Status_Reply,
+	     .Popup_Copied,
+	     .Popup_Pin,
+	     .Popup_Delete,
+	     .Popup_Hidden,
+	     .Popup_Reload:
 	}
 	return false
 }
@@ -82,7 +96,13 @@ handle_clipboard :: proc(a: ^App, ev: platform.Clipboard_Event, timestamp: i64) 
 		}
 		kind :=
 			store.Clip_Kind.Image if strings.has_prefix(event.mime, "image/") else store.Clip_Kind.Text
-		_, push_err = store.push_reader(&a.store, kind, event.source, timestamp)
+		handle: store.Clip_Handle
+		handle, push_err = store.push_reader(&a.store, kind, event.source, timestamp)
+		if push_err == nil && kind == .Image {
+			if !capture_thumbnail(&a.store, handle) {
+				fmt.eprintln("opaste: unable to create image thumbnail")
+			}
+		}
 	case platform.Toggle_Popup:
 		a.popup_visible = !a.popup_visible
 		return nil
@@ -109,4 +129,28 @@ handle_clipboard :: proc(a: ^App, ev: platform.Clipboard_Event, timestamp: i64) 
 @(require_results)
 status_info :: proc(a: ^App, pid: u32) -> ipc.Status_Info {
 	return {pid = pid, item_count = u32(store.count(&a.store)), popup_visible = a.popup_visible}
+}
+
+// Creates a sidecar after an image capture without retaining its payload in the heap.
+@(require_results)
+capture_thumbnail :: proc(s: ^store.Store, handle: store.Clip_Handle) -> bool {
+	meta, _, ok := store.get(s, handle)
+	if !ok || meta.size > 16 * 1024 * 1024 {
+		return false
+	}
+	arena: vmem.Arena
+	if vmem.arena_init_growing(&arena) != nil {
+		return false
+	}
+	defer vmem.arena_destroy(&arena)
+	alloc := vmem.arena_allocator(&arena)
+	data, err := store.load_payload(s, handle, alloc)
+	if err != nil {
+		return false
+	}
+	width, height, rgba, made := make_thumbnail(data, alloc)
+	if !made {
+		return false
+	}
+	return store.save_thumb(s, meta.hash, width, height, rgba) == nil
 }

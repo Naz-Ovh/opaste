@@ -19,7 +19,7 @@ test_encode_toggle :: proc(t: ^testing.T) {
 // Checks every empty command round trips through its header.
 @(test)
 test_command_round_trip :: proc(t: ^testing.T) {
-	kinds := [5]Command_Kind{.Toggle, .Show, .Hide, .Quit, .Status}
+	kinds := [7]Command_Kind{.Toggle, .Show, .Hide, .Quit, .Status, .Popup_Hidden, .Popup_Reload}
 	for kind in kinds {
 		buf: [64]byte
 		n, err := encode_command(buf[:], kind)
@@ -47,7 +47,7 @@ test_encode_command_invalid :: proc(t: ^testing.T) {
 @(test)
 test_header_truncated :: proc(t: ^testing.T) {
 	buf: [HEADER_SIZE]byte
-	for i in 0..<HEADER_SIZE {
+	for i in 0 ..< HEADER_SIZE {
 		_, err := decode_header(buf[:i])
 		testing.expect_value(t, err, .Truncated)
 	}
@@ -57,7 +57,7 @@ test_header_truncated :: proc(t: ^testing.T) {
 @(test)
 test_header_unknown_kind :: proc(t: ^testing.T) {
 	buf: [HEADER_SIZE]byte
-	kinds := [3]byte{0, 8, 255}
+	kinds := [3]byte{0, 13, 255}
 	for kind in kinds {
 		buf[0] = kind
 		_, err := decode_header(buf[:])
@@ -68,7 +68,7 @@ test_header_unknown_kind :: proc(t: ^testing.T) {
 // Checks header length restrictions and the maximum payload.
 @(test)
 test_header_bad_lengths :: proc(t: ^testing.T) {
-	buf := [5]byte{1, 1, 0, 0, 0}
+	buf := [5]byte{1, 1, 1, 0, 0}
 	_, command_err := decode_header(buf[:])
 	testing.expect_value(t, command_err, .Bad_Payload_Length)
 	buf = {6, 1, 0, 0, 4}
@@ -85,7 +85,10 @@ test_push_round_trip :: proc(t: ^testing.T) {
 	values := [2]string{"hello", ""}
 	for data in values {
 		buf: [64]byte
-		original := Push_Clipboard{mime = "text/plain;charset=utf-8", data = transmute([]byte)data}
+		original := Push_Clipboard {
+			mime = "text/plain;charset=utf-8",
+			data = transmute([]byte)data,
+		}
 		n, err := encode_push(buf[:], original)
 		testing.expect_value(t, err, .None)
 		header, header_err := decode_header(buf[:n])
@@ -129,7 +132,11 @@ test_decode_push_errors :: proc(t: ^testing.T) {
 @(test)
 test_status :: proc(t: ^testing.T) {
 	buf: [64]byte
-	original := Status_Info{pid = 4242, item_count = 7, popup_visible = true}
+	original := Status_Info {
+		pid           = 4242,
+		item_count    = 7,
+		popup_visible = true,
+	}
 	n, err := encode_status(buf[:], original)
 	testing.expect_value(t, err, .None)
 	testing.expect_value(t, n, 14)
@@ -146,4 +153,44 @@ test_status :: proc(t: ^testing.T) {
 	testing.expect_value(t, value_err, .Bad_Value)
 	_, small_err := encode_status(buf[:13], original)
 	testing.expect_value(t, small_err, .Buffer_Too_Small)
+}
+
+// Checks toggle length boundaries and token control bytes.
+@(test)
+test_toggle_token :: proc(t: ^testing.T) {
+	for length in ([3]u32{0, 1, MAX_TOKEN}) {
+		testing.expect_value(t, validate_header({.Toggle, length}), .None)
+	}
+	testing.expect_value(t, validate_header({.Toggle, MAX_TOKEN + 1}), .Bad_Payload_Length)
+	testing.expect_value(t, validate_header({.Show, 1}), .Bad_Payload_Length)
+	testing.expect_value(t, validate_token(transmute([]byte)string("token-123")), .None)
+	for i in 0 ..< 256 {
+		b := [1]byte{byte(i)}
+		expected := Frame_Error.Bad_Value if i < 0x20 || i == 0x7f else Frame_Error.None
+		testing.expect_value(t, validate_token(b[:]), expected)
+	}
+}
+
+// Checks popup action frames and their payload length restrictions.
+@(test)
+test_popup_frames :: proc(t: ^testing.T) {
+	for kind in ([3]Command_Kind{.Popup_Copied, .Popup_Pin, .Popup_Delete}) {
+		buf: [HEADER_SIZE + 8]byte
+		n, err := encode_popup_hash(buf[:], kind, 0x123456789abcdef0)
+		testing.expect_value(t, err, .None)
+		header, header_err := decode_header(buf[:n])
+		testing.expect_value(t, header_err, .None)
+		testing.expect_value(t, header.kind, kind)
+		hash, hash_err := decode_popup_hash(buf[HEADER_SIZE:n])
+		testing.expect_value(t, hash_err, .None)
+		testing.expect_value(t, hash, u64(0x123456789abcdef0))
+		_, short_err := decode_popup_hash(buf[HEADER_SIZE:n - 1])
+		testing.expect_value(t, short_err, .Bad_Payload_Length)
+		buf[1] = 7
+		_, length_err := decode_header(buf[:])
+		testing.expect_value(t, length_err, .Bad_Payload_Length)
+	}
+	for kind in ([2]Command_Kind{.Popup_Hidden, .Popup_Reload}) {
+		testing.expect_value(t, validate_header({kind, 1}), .Bad_Payload_Length)
+	}
 }

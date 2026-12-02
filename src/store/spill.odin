@@ -10,7 +10,15 @@ import "core:strings"
 
 // Reads `src` to the end: small text goes inline, everything else streams to a blob file.
 @(require_results)
-push_reader :: proc(s: ^Store, kind: Clip_Kind, src: io.Reader, timestamp: i64) -> (h: Clip_Handle, err: Error) {
+push_reader :: proc(
+	s: ^Store,
+	kind: Clip_Kind,
+	src: io.Reader,
+	timestamp: i64,
+) -> (
+	h: Clip_Handle,
+	err: Error,
+) {
 	buf: [16 * 1024]u8
 	n, read_err := io.read_full(src, buf[:])
 	at_end := read_err == .EOF || read_err == .Unexpected_EOF
@@ -80,7 +88,10 @@ push_reader :: proc(s: ^Store, kind: Clip_Kind, src: io.Reader, timestamp: i64) 
 	delete(on_disk, s.allocator)
 	on_disk = final_path
 
-	preview := strings.clone(string(preview_buf[:preview_len]), vmem.arena_allocator(&s.arena)) or_return
+	preview := strings.clone(
+		string(preview_buf[:preview_len]),
+		vmem.arena_allocator(&s.arena),
+	) or_return
 	meta := Clip_Meta {
 		hash      = hash,
 		timestamp = timestamp,
@@ -94,7 +105,14 @@ push_reader :: proc(s: ^Store, kind: Clip_Kind, src: io.Reader, timestamp: i64) 
 
 // Returns a copy of the full payload of `h`, reading the blob file when spilled.
 @(require_results)
-load_payload :: proc(s: ^Store, h: Clip_Handle, allocator := context.allocator) -> (data: []byte, err: Error) {
+load_payload :: proc(
+	s: ^Store,
+	h: Clip_Handle,
+	allocator := context.allocator,
+) -> (
+	data: []byte,
+	err: Error,
+) {
 	slot, ok := hm.get(&s.slots, h)
 	if !ok {
 		return nil, .Not_Found
@@ -110,7 +128,14 @@ load_payload :: proc(s: ^Store, h: Clip_Handle, allocator := context.allocator) 
 
 // Builds `<blob_dir>/<16 hex digits of hash>`.
 @(require_results)
-blob_path :: proc(s: ^Store, hash: u64, allocator := context.allocator) -> (path: string, err: Error) {
+blob_path :: proc(
+	s: ^Store,
+	hash: u64,
+	allocator := context.allocator,
+) -> (
+	path: string,
+	err: Error,
+) {
 	name_buf: [16]u8
 	name := fmt.bprintf(name_buf[:], "%016x", hash)
 	return os.join_path({s.blob_dir, name}, allocator)
@@ -122,6 +147,11 @@ blob_path :: proc(s: ^Store, hash: u64, allocator := context.allocator) -> (path
 remove_blob :: proc(s: ^Store, hash: u64) -> Error {
 	path := blob_path(s, hash, s.allocator) or_return
 	defer delete(path, s.allocator)
+	thumb := thumb_path(s, hash) or_return
+	defer delete(thumb, s.allocator)
+	if err := os.remove(thumb); err != nil && err != .Not_Exist {
+		return err
+	}
 	if err := os.remove(path); err != nil && err != .Not_Exist {
 		return err
 	}

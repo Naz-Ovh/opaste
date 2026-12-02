@@ -4,6 +4,8 @@ src := "src"
 bin := "opaste"
 # odinfmt ships with ols; set ODINFMT to its path when it is not on PATH.
 odinfmt := env("ODINFMT", "odinfmt")
+# patchelf drops libm, which the Odin linker always adds but opaste never calls.
+patchelf := env("PATCHELF", "patchelf")
 vet_flags := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List available recipes.
@@ -40,6 +42,7 @@ build:
 release:
 	mkdir -p build
 	odin build {{src}} -out:build/{{bin}} -o:size -lto:thin -min-link-libs {{vet_flags}}
+	{{patchelf}} --remove-needed libm.so.6 build/{{bin}}
 
 # Build and run the debug binary.
 run *args: build

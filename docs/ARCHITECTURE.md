@@ -16,26 +16,11 @@ This document defines the system architecture for an ultra-lightweight, Wayland-
 
 ## 2. Process Model
 
-A single compiled binary serves two roles. This design avoids polling and works across every Wayland compositor.
+A single compiled binary serves three roles. The daemon watches clipboard changes and listens on `$XDG_RUNTIME_DIR/opaste.sock`. The short-lived `opaste toggle` command sends a request to it. The daemon starts `opaste popup` as a child for each opening and passes the activation token in its environment.
 
-1. **Daemon (`opaste daemon`):**
-   Runs silently in the background. It holds the clipboard history store, watches clipboard changes, and listens on a Unix domain socket (`$XDG_RUNTIME_DIR/opaste.sock`).
-2. **Trigger (`opaste toggle`):**
-   A short-lived command bound to your desktop shortcut (such as `Super+V`). It sends a single command byte to `$XDG_RUNTIME_DIR/opaste.sock` and exits in under 1 ms.
+The daemon and child communicate over a framed Unix socket pair. The child reads the history index, renders the window, and sends copy, pin, delete, and hidden events to the daemon. The daemon applies history changes, saves the index, and asks the child to reload it. A process descriptor in the daemon's epoll set reports each child exit for reaping.
 
-The daemon wakes from `epoll_wait`, builds the centered popup, handles keyboard input, copies the selected entry back to the clipboard, and tears down the popup UI.
-
-```text
-Shortcut (Super+V)
-   └─► opaste toggle ─► Unix Socket ($XDG_RUNTIME_DIR/opaste.sock)
-                           │
-                           ▼ (wakes epoll_wait from 0% CPU sleep)
-                      opaste daemon
-                      ├── store (compact #soa metadata + handle_map)
-                      ├── platform (Wayland clipboard + IPC)
-                      └── ui (lazy wl_shm popup; destroyed on hide)
-```
-
+On copy, the child destroys the window and retains its Wayland connection until it loses clipboard ownership. The daemon can start another popup while an older child serves a selection; it tracks up to four such children and terminates the oldest on overflow. The daemon terminates and reaps all children on shutdown.
 ---
 
 ## 3. Linux Wayland Strategy (GNOME vs. Standard Compositors)
@@ -48,8 +33,9 @@ Wayland compositors fall into two groups for background clipboard access and cen
 
 ### B. GNOME Wayland (Mutter, e.g., Ubuntu GNOME)
 - **Protocol limitation:** GNOME's Mutter intentionally omits both `ext-data-control-v1` and `zwlr-layer-shell-v1` for focus-security reasons.
-- **GNOME bridge:** A tiny opaste Shell extension forwards copies with an optional panel icon. X11 remains banned. See [GNOME capture](feature/gnome.md).
-- **Centered popup:** Use a standard `xdg-shell` toplevel window sized and focused as a centered dialog.
+- **GNOME bridge:** A tiny opaste Shell extension forwards copies with an optional panel icon. See [GNOME capture](feature/gnome.md).
+- **Centered popup:** Use a standard `xdg-shell` toplevel window. Mutter centers and focuses new windows, and a popup child creates the window fresh on every open.
+- **The extension is a copy bridge only.** Nothing else relies on it: the popup, focus, shortcut and clipboard ownership all work without it, and opaste must stay fully functional if it is missing. It may at most add optional extras, such as the panel icon.
 
 Both adapters emit the exact same OS-agnostic `Clipboard_Event` union into the core application loop.
 
@@ -62,8 +48,12 @@ Loading OpenGL, Vulkan, or Mesa graphics drivers inside the daemon process typic
 To stay within 1–2 MB idle RSS, the popup uses pure CPU software rendering:
 
 - **Pixel buffer:** Create an anonymous shared-memory buffer with `linux.memfd_create` + `linux.mmap` and attach it via `wl_shm_pool`.
-- **Drawing & fonts:** Draw clean flat UI primitives directly into the pixel slice, and rasterize glyphs with `vendor:stb/truetype` (included with Odin).
-- **Keyboard decoding:** Load `libxkbcommon.so.0` dynamically via `core:dynlib` to map Wayland keycodes to UTF-8 and navigation keys.
+- **Drawing:** Draw clean flat UI primitives directly into the pixel slice. PNG thumbnails decode with `core:image/png`.
+- **Fonts:** fontconfig (`libfontconfig.so.1`) supplies the font fallback list, HarfBuzz (`libharfbuzz.so.0`) shapes each font run, and FreeType (`libfreetype.so.6`) rasterizes grayscale glyphs and color emoji.
+- **Keyboard decoding:** The compositor sends the user's XKB keymap. `libxkbcommon.so.0` maps keycodes to keysyms and UTF-8 for any layout.
+- **Lazy libraries:** The popup child loads the keyboard and font libraries with `core:dynlib`; the daemon does not load them.
+- **HiDPI:** Use `wp_fractional_scale_v1` with `wp_viewporter` to render at the real pixel size on scaled displays.
+- **Clipboard:** Enter sets the selection through the child's `wl_data_device`. The child keeps its connection and data source after the popup closes, so the entry stays pasteable. No auto-paste: Wayland forbids typing into other apps.
 - **Complete teardown on hide:** On `Esc`, `Enter`, or focus loss, destroy the Wayland surface and SHM buffer, call `linux.munmap` + `linux.close`, and call `vmem.arena_destroy` on the popup arena. Resident memory drops straight back to idle levels.
 
 ---
@@ -120,16 +110,19 @@ Future Windows (`*_windows.odin`) and macOS (`*_darwin.odin`) backends drop into
 
 ---
 
-## 7. Dependencies & Open Decisions
+## 7. Dependencies & Design
 
 Per project rules, no external dependency is installed without user approval.
 
-- **Included with Odin (zero installs):** `core:sys/linux`, `core:mem/virtual`, `core:container/*`, `core:hash/xxhash`, `core:os`, `core:io`, `core:dynlib`, `vendor:stb/truetype`.
+- **Included with Odin (zero installs):** `core:sys/linux`, `core:mem/virtual`, `core:container/*`, `core:hash/xxhash`, `core:os`, `core:io`, `core:dynlib`, `core:image/png`.
+- **System libraries loaded on popup open:** `libxkbcommon.so.0`, `libfontconfig.so.1`, `libfreetype.so.6`, `libharfbuzz.so.0`. All are present on every GNOME and KDE system.
 
-### Decisions (settled 2026-12-02)
-1. **Wayland transport:** The daemon speaks the Wayland wire protocol in pure Odin (`src/wayland/`, see `docs/code/wayland.md`). It does not load libwayland-client or libffi, which gives the lowest RSS and a single fd in `epoll`. Only `libxkbcommon.so.0` is still loaded with `core:dynlib`, for popup keyboard decoding in Phase 4.
+### Design
+1. **Wayland transport:** The daemon speaks the Wayland wire protocol in pure Odin (`src/wayland/`, see `docs/code/wayland.md`). It does not load libwayland-client or libffi, which gives the lowest RSS and a single fd in `epoll`. The popup's keyboard and font libraries load with `core:dynlib` only while it is open.
 
-2. **GNOME:** The tiny bridge extension forwards copies and offers an optional icon; X11 remains banned. See [GNOME capture](feature/gnome.md).
+2. **GNOME:** The tiny bridge extension forwards copies and offers an optional icon; nothing else relies on it. See [GNOME capture](feature/gnome.md).
+3. **Popup (Phase 4):** A native Odin window opened with Super+V (bound by `opaste gnome setup` on GNOME). Enter copies the entry; the user pastes with Ctrl+V. See [Popup](feature/popup.md).
+4. **Setup:** opaste performs every setup step itself. The only manual step is one logout after the first GNOME setup.
 
 ---
 
@@ -138,5 +131,5 @@ Per project rules, no external dependency is installed without user approval.
 1. **Phase 1 — Core Store (`src/store/`):** `handle_map` + `#soa` metadata, `xxhash` deduplication, fuzzy filter, disk spill, atomic persistence, and zero-leak `@(test)` coverage.
 2. **Phase 2 — IPC & Idle Daemon (`src/ipc/`, `src/main.odin`):** `epoll_wait` daemon + `opaste toggle` CLI proving `0%` idle CPU and `<2 MB` idle RSS.
 3. **Phase 3 — Linux Wayland Capture (`src/platform/`):** Data-control backend and GNOME bridge extension with an optional icon.
-4. **Phase 4 — Lazy Centered Popup (`src/ui/`):** `wl_shm` software renderer, `stb/truetype` text, `xkbcommon` keyboard navigation, and verified post-hide RSS decommit.
+4. **Phase 4 — Lazy Centered Popup (`src/gui/`):** `wl_shm` software renderer, FreeType + HarfBuzz text, `xkbcommon` keyboard input, fractional scaling, and a short-lived child process for popup resources.
 

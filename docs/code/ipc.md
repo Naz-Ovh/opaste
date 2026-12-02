@@ -8,7 +8,7 @@ The [IPC package](../../src/ipc/ipc.odin) encodes and decodes allocation-free bi
 | 1 | 4 | Payload length, unsigned little-endian |
 | 5 | payload length | Payload |
 
-The maximum payload is 64 MiB. `Toggle` (1), `Show` (2), `Hide` (3), `Quit` (4), and `Status` (5) have empty payloads. `Push_Clipboard` (6) contains a one-byte MIME length from 1 to 255, the MIME bytes, and zero or more data bytes. `Status_Reply` (7) contains a little-endian u32 PID, a little-endian u32 item count, and a popup visibility byte of 0 or 1. Kind 0 and other unlisted kinds are invalid.
+The maximum payload is 64 MiB. `Toggle` (1) carries an activation token of 0 to 256 bytes; control bytes below 0x20 and 0x7f are invalid. `Show` (2), `Hide` (3), `Quit` (4), and `Status` (5) have empty payloads. `Push_Clipboard` (6) contains a one-byte MIME length from 1 to 255, the MIME bytes, and zero or more data bytes. `Status_Reply` (7) contains a little-endian u32 PID, a little-endian u32 item count, and a popup visibility byte of 0 or 1. `Popup_Copied` (8), `Popup_Pin` (9), and `Popup_Delete` (10) carry a little-endian u64 entry hash. `Popup_Hidden` (11) and `Popup_Reload` (12) have empty payloads. Kind 0 and other unlisted kinds are invalid.
 
 Decoded `Push_Clipboard` fields are views into the payload buffer and remain valid only while that buffer does. Decode the header and ensure the complete declared payload has arrived before decoding its contents.
 
@@ -22,4 +22,4 @@ On startup, the listener probes an existing socket: a live listener causes an `A
 
 Writes use `MSG_NOSIGNAL`, so a client that hangs up early yields `EPIPE` instead of killing the daemon.
 
-Clients use `send_command` for a command without a response or `request_status` for a status reply. The `Error` union carries socket errors, frame errors, Linux errnos, and allocator errors.
+Clients use `send_toggle` for a token-bearing toggle, `send_command` for a command without a response or `request_status` for a status reply. The `Error` union carries socket errors, frame errors, Linux errnos, and allocator errors.

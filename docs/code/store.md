@@ -94,3 +94,7 @@ Store procedures return `Error :: union #shared_nil { Store_Error, os.Error, io.
 | `Corrupt_Index` | Bad magic, truncation, unknown kind or flag, bad length, duplicate hash, or trailing bytes in `load_index`. |
 | `Unsupported_Version` | Index header version is not `1` in `load_index`. |
 | `None` | Zero value of `Store_Error`; `Error` uses `nil` for success. |
+
+## Image thumbnails
+
+Image blobs can have a sidecar named `<hash16>.thumb` in the blob directory. Its eight-byte header contains `OPTH`, followed by little-endian 16-bit width and height. Each dimension is between 1 and 128. The remaining bytes are exactly width × height × 4 bytes of straight RGBA8 pixels. Writes use a temporary file, sync, and rename. Removing a blob also removes its sidecar; a missing sidecar is ignored. Loading validates the header, dimensions, and exact file length.

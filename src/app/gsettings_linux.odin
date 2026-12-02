@@ -1,5 +1,6 @@
 package app
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -80,9 +81,9 @@ edit_gsettings_list :: proc(
 
 // Runs gsettings and returns its output or a diagnostic.
 @(require_results)
-gsettings :: proc(action, key: string, value: string = "") -> (output: string, ok: bool) {
-	args := [5]string{"gsettings", action, "org.gnome.shell", key, value}
-	argc := 4 if action == "get" else 5
+gsettings :: proc(action, schema, key: string, value: string = "") -> (output: string, ok: bool) {
+	args := [5]string{"gsettings", action, schema, key, value}
+	argc := 5 if action == "set" else 4
 	state, stdout, stderr, err := os.process_exec({command = args[:argc]}, context.temp_allocator)
 	if err != nil {
 		return fmt.tprintf("%v", err), false
@@ -97,24 +98,69 @@ gsettings :: proc(action, key: string, value: string = "") -> (output: string, o
 	return string(stdout), true
 }
 
-// Updates one GNOME Shell extension list only when necessary.
+// Updates one GSettings list only when necessary.
 @(require_results)
-update_gsettings_list :: proc(key: string, present: bool) -> (message: string, ok: bool) {
-	current, success := gsettings("get", key)
+update_gsettings_list :: proc(
+	schema, key, item: string,
+	present: bool,
+) -> (
+	message: string,
+	ok: bool,
+) {
+	current, success := gsettings("get", schema, key)
 	if !success {
 		return current, false
 	}
-	value, changed, valid := edit_gsettings_list(
-		current,
-		GNOME_EXTENSION_UUID,
-		present,
-		context.temp_allocator,
-	)
+	value, changed, valid := edit_gsettings_list(current, item, present, context.temp_allocator)
 	if !valid {
-		return "invalid GSettings extension list", false
+		return "invalid GSettings list", false
 	}
 	if changed {
-		return gsettings("set", key, value)
+		return gsettings("set", schema, key, value)
 	}
 	return "", true
+}
+
+// Encodes a string as a GVariant string literal.
+@(require_results)
+gvariant_string :: proc(
+	s: string,
+	allocator := context.allocator,
+) -> (
+	value: string,
+	err: runtime.Allocator_Error,
+) {
+	size := len(s) + 2
+	for c in s {
+		if c == '\\' || c == '\'' {
+			size += 1
+		}
+	}
+	buf := make([]byte, size, allocator) or_return
+	buf[0] = '\''
+	i := 1
+	for c in transmute([]byte)s {
+		if c == '\\' || c == '\'' {
+			buf[i] = '\\'
+			i += 1
+		}
+		buf[i] = c
+		i += 1
+	}
+	buf[i] = '\''
+	return string(buf), nil
+}
+
+// Parses an unescaped GVariant string literal as a slice of its input.
+@(require_results)
+parse_gvariant_string :: proc(text: string) -> (value: string, ok: bool) {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) < 2 || trimmed[0] != '\'' || trimmed[len(trimmed) - 1] != '\'' {
+		return "", false
+	}
+	value = trimmed[1:len(trimmed) - 1]
+	if strings.contains(value, "\\") || strings.contains(value, "'") {
+		return "", false
+	}
+	return value, true
 }

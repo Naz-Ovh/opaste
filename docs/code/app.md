@@ -28,3 +28,13 @@ One step waits indefinitely in epoll, drains pending signal records, and accepts
 Capture tries data-control first. When the protocol is missing, the daemon checks for the installed GNOME bridge and logs the appropriate guidance; the bridge forwards copies over IPC.
 
 GNOME setup writes the GSettings extension lists and turns on user extensions if they are disabled before the first relogin. Log out and back in once so GNOME Shell loads the extension.
+
+GNOME setup adds the opaste path to `org.gnome.settings-daemon.plugins.media-keys` `custom-keybindings` and sets the relocatable custom-keybinding `command` to the executable path followed by `toggle`. For a new entry it also sets `name` to `opaste` and `binding` to `<Super>v`; on repeat setup it preserves the existing binding. When that binding is Super+V, setup removes both case variants from `org.gnome.shell.keybindings` `toggle-message-tray`. Removal deletes the path from the list, resets `name`, `command`, and `binding`, and adds `<Super>v` back to the notification list if neither case variant is present.
+
+The toggle client forwards `XDG_ACTIVATION_TOKEN` in the Toggle payload. The daemon validates and stores the last token for the popup to consume. If the daemon is not running, the client starts the executable with the `daemon` argument and retries for up to two seconds.
+
+GNOME setup atomically writes an autostart desktop entry under `$XDG_CONFIG_HOME/autostart`, falling back to `$HOME/.config/autostart`. The entry runs the absolute executable path with the `daemon` argument; GNOME removal deletes it.
+
+The daemon starts `opaste popup` with a socket pair as stdin and forwards the toggle's activation token in its environment. It monitors the child channel and process descriptor in epoll. Copy, pin, and delete messages identify entries by hash; the daemon applies each operation and saves the index. Captures and pin/delete changes prompt an index reload in the active child.
+
+The child loads its own history and opens the GUI and text engine. It destroys the window, text state, and popup arena on hide. A child that copied an entry keeps its Wayland connection until clipboard ownership is lost. The daemon retains the channel and process descriptor for up to four serving children, reaps exits, and kills the oldest on overflow. Shutdown kills and reaps every remaining child.

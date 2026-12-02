@@ -1,5 +1,4 @@
 #+build linux
-
 #+private
 package ipc
 
@@ -40,7 +39,7 @@ test_socket_listener :: proc(t: ^testing.T) {
 	testing.expect_value(t, transmute(u32)stat.mode & 0o777, u32(0o600))
 	_, ready, accept_err := accept(&server)
 	testing.expect(t, !ready && accept_err == nil)
-	testing.expect(t, send_command(addr, .Toggle) == nil)
+	testing.expect(t, send_toggle(addr, "activation-token") == nil)
 	conn, connected, conn_err := accept(&server)
 	testing.expect(t, connected && conn_err == nil)
 	if connected {
@@ -49,7 +48,7 @@ test_socket_listener :: proc(t: ^testing.T) {
 		defer delete(payload)
 		testing.expect(t, read_err == nil)
 		testing.expect_value(t, header.kind, .Toggle)
-		testing.expect_value(t, len(payload), 0)
+		testing.expect_value(t, string(payload), "activation-token")
 	}
 	close_server(&server)
 	close_server(&server)

@@ -63,3 +63,14 @@ gnome_extension_dir :: proc(allocator := context.allocator) -> (dir: string, ok:
 	)
 	return result, err == nil
 }
+
+// Resolves the login autostart entry path.
+@(require_results)
+autostart_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+	base, found := base_dir("XDG_CONFIG_HOME", "/.config", context.temp_allocator)
+	if !found {
+		return "", false
+	}
+	result, err := strings.concatenate({base, "/autostart/opaste.desktop"}, allocator)
+	return result, err == nil
+}

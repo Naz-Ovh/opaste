@@ -16,7 +16,11 @@ report_app_error :: proc(command: string, err: app.Error) -> int {
 		switch value {
 		case .No_Data_Dir:
 			fmt.eprintln("opaste: cannot find a data directory; set XDG_DATA_HOME or HOME")
-		case .Store_Failed, .Gnome_Enable_Failed:
+		case .Store_Failed,
+		     .Gnome_Enable_Failed,
+		     .Gnome_Shortcut_Failed,
+		     .Autostart_Failed,
+		     .Popup_Failed:
 		case .None:
 			fmt.eprintfln("opaste: %s: %v", command, err)
 		}

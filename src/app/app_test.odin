@@ -226,11 +226,126 @@ when ODIN_OS == .Linux {
 			testing.expect(t, ok)
 			testing.expect_value(t, value, c.expected)
 			testing.expect_value(t, changed, c.changed)
-			if value != "@as []" {delete(value)}
+			if value != "@as []" {
+				delete(value)
+			}
 		}
 		for input in ([4]string{"invalid", "['a',]", "[a]", "['a'] trailing"}) {
 			_, _, ok := edit_gsettings_list(input, GNOME_EXTENSION_UUID, true, context.allocator)
 			testing.expect(t, !ok)
 		}
+	}
+}
+
+when ODIN_OS == .Linux {
+	// Checks GVariant string encoding, parsing, and shortcut list edits.
+	@(test)
+	test_shortcut_gvariant :: proc(t: ^testing.T) {
+		cases := [3]struct {
+			input, expected: string,
+		}{{"plain", "'plain'"}, {"a'b", "'a\\'b'"}, {"a\\b", "'a\\\\b'"}}
+		for c in cases {
+			value, err := gvariant_string(c.input, context.allocator)
+			if testing.expect(t, err == nil) {
+				defer delete(value)
+				testing.expect_value(t, value, c.expected)
+			}
+		}
+		parsed, ok := parse_gvariant_string("'<Super>v'\n")
+		testing.expect(t, ok && parsed == "<Super>v")
+		parsed, ok = parse_gvariant_string("''")
+		testing.expect(t, ok && parsed == "")
+		_, ok = parse_gvariant_string("'missing")
+		testing.expect(t, !ok)
+		_, ok = parse_gvariant_string("'a\\b'")
+		testing.expect(t, !ok)
+		value, changed, valid := edit_gsettings_list(
+			"['<Super>v', '<Super>m']",
+			"<Super>v",
+			false,
+			context.allocator,
+		)
+		if testing.expect(t, valid) {
+			defer delete(value)
+			testing.expect(t, changed && value == "['<Super>m']")
+		}
+		value, changed, valid = edit_gsettings_list(
+			"@as []",
+			SHORTCUT_PATH,
+			true,
+			context.allocator,
+		)
+		if testing.expect(t, valid) {
+			defer delete(value)
+			testing.expect(t, changed && value == "['" + SHORTCUT_PATH + "']")
+		}
+	}
+}
+
+when ODIN_OS == .Linux {
+	// Checks the generated login autostart entry.
+	@(test)
+	test_autostart_entry :: proc(t: ^testing.T) {
+		entry, err := autostart_entry("/usr/bin/opaste", context.allocator)
+		if testing.expect(t, err == nil) {
+			defer delete(entry)
+			testing.expect_value(
+				t,
+				entry,
+				"[Desktop Entry]\nType=Application\nName=opaste\nComment=Clipboard history daemon\nExec=/usr/bin/opaste daemon\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+			)
+		}
+	}
+}
+
+when ODIN_OS == .Linux {
+	// Checks atomic installation and removal in a temporary directory.
+	@(test)
+	test_autostart_file :: proc(t: ^testing.T) {
+		dir, err := os.make_directory_temp("", "autostart-test-", context.allocator)
+		if !testing.expect(t, err == nil) {
+			return
+		}
+		defer delete(dir)
+		defer _ = os.remove_all(dir)
+		path, join_err := os.join_path({dir, "autostart", "opaste.desktop"}, context.allocator)
+		if !testing.expect(t, join_err == nil) {
+			return
+		}
+		defer delete(path)
+		testing.expect(t, write_autostart(path) == nil)
+		data, read_err := os.read_entire_file(path, context.allocator)
+		if testing.expect(t, read_err == nil) {
+			defer delete(data)
+			exe, exe_err := os.get_executable_path(context.allocator)
+			if testing.expect(t, exe_err == nil) {
+				defer delete(exe)
+				entry, entry_err := autostart_entry(exe, context.allocator)
+				if testing.expect(t, entry_err == nil) {
+					defer delete(entry)
+					testing.expect_value(t, string(data), entry)
+				}
+			}
+		}
+		info, stat_err := os.stat(path, context.allocator)
+		if testing.expect(t, stat_err == nil) {
+			defer os.file_info_delete(info, context.allocator)
+			testing.expect_value(t, info.mode, os.perm(0o644))
+		}
+		testing.expect(t, remove_autostart(path) == nil)
+		testing.expect(t, remove_autostart(path) == nil)
+	}
+}
+
+// Checks selection MIME mapping and zero-value teardown.
+when ODIN_OS == .Linux {
+	@(test)
+	test_popup_mime_and_zero_hide :: proc(t: ^testing.T) {
+		testing.expect_value(t, popup_mime(.Text), "text/plain;charset=utf-8")
+		testing.expect_value(t, popup_mime(.Image), "image/png")
+		v: Popup_View
+		d: Daemon
+		popup_hide(&v, &d)
+		testing.expect(t, !v.shown && !d.app.popup_visible && !v.wait_registered)
 	}
 }

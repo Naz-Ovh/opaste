@@ -6,6 +6,8 @@ import "core:encoding/endian"
 HEADER_SIZE :: 5
 // Largest accepted payload in bytes.
 MAX_PAYLOAD :: 64 * 1024 * 1024
+// Largest activation token in bytes.
+MAX_TOKEN :: 256
 // Largest MIME string in bytes.
 MAX_MIME :: 255
 // Number of bytes in a status payload.
@@ -13,14 +15,19 @@ STATUS_PAYLOAD_SIZE :: 9
 
 // Identifies the contents of a frame.
 Command_Kind :: enum u8 {
-	None = 0,
-	Toggle = 1,
-	Show = 2,
-	Hide = 3,
-	Quit = 4,
-	Status = 5,
+	None           = 0,
+	Toggle         = 1,
+	Show           = 2,
+	Hide           = 3,
+	Quit           = 4,
+	Status         = 5,
 	Push_Clipboard = 6,
-	Status_Reply = 7,
+	Status_Reply   = 7,
+	Popup_Copied   = 8,
+	Popup_Pin      = 9,
+	Popup_Delete   = 10,
+	Popup_Hidden   = 11,
+	Popup_Reload   = 12,
 }
 
 // Transport-specific failures.
@@ -75,7 +82,11 @@ validate_header :: proc(header: Header) -> Frame_Error {
 	switch header.kind {
 	case .None:
 		return .Unknown_Kind
-	case .Toggle, .Show, .Hide, .Quit, .Status:
+	case .Toggle:
+		if header.payload_len > MAX_TOKEN {
+			return .Bad_Payload_Length
+		}
+	case .Show, .Hide, .Quit, .Status, .Popup_Hidden, .Popup_Reload:
 		if header.payload_len != 0 {
 			return .Bad_Payload_Length
 		}
@@ -83,9 +94,24 @@ validate_header :: proc(header: Header) -> Frame_Error {
 		if header.payload_len < 2 {
 			return .Bad_Payload_Length
 		}
+	case .Popup_Copied, .Popup_Pin, .Popup_Delete:
+		if header.payload_len != 8 {
+			return .Bad_Payload_Length
+		}
 	case .Status_Reply:
 		if header.payload_len != STATUS_PAYLOAD_SIZE {
 			return .Bad_Payload_Length
+		}
+	}
+	return .None
+}
+
+// Rejects control bytes in an activation token.
+@(require_results)
+validate_token :: proc(payload: []byte) -> Frame_Error {
+	for b in payload {
+		if b < 0x20 || b == 0x7f {
+			return .Bad_Value
 		}
 	}
 	return .None
@@ -111,7 +137,7 @@ decode_header :: proc(buf: []byte) -> (header: Header, err: Frame_Error) {
 	if len(buf) < HEADER_SIZE {
 		return {}, .Truncated
 	}
-	if buf[0] < 1 || buf[0] > 7 {
+	if buf[0] < 1 || buf[0] > 12 {
 		return {}, .Unknown_Kind
 	}
 	header.kind = Command_Kind(buf[0])
@@ -145,7 +171,10 @@ encode_push :: proc(buf: []byte, push: Push_Clipboard) -> (n: int, err: Frame_Er
 	if len(buf) < total {
 		return 0, .Buffer_Too_Small
 	}
-	_, header_err := encode_header(buf, Header{kind = .Push_Clipboard, payload_len = u32(payload_len)})
+	_, header_err := encode_header(
+		buf,
+		Header{kind = .Push_Clipboard, payload_len = u32(payload_len)},
+	)
 	if header_err != .None {
 		return 0, header_err
 	}
@@ -177,7 +206,10 @@ encode_status :: proc(buf: []byte, info: Status_Info) -> (n: int, err: Frame_Err
 	if len(buf) < HEADER_SIZE + STATUS_PAYLOAD_SIZE {
 		return 0, .Buffer_Too_Small
 	}
-	_, header_err := encode_header(buf, Header{kind = .Status_Reply, payload_len = STATUS_PAYLOAD_SIZE})
+	_, header_err := encode_header(
+		buf,
+		Header{kind = .Status_Reply, payload_len = STATUS_PAYLOAD_SIZE},
+	)
 	if header_err != .None {
 		return 0, header_err
 	}
@@ -200,4 +232,31 @@ decode_status :: proc(payload: []byte) -> (info: Status_Info, err: Frame_Error) 
 	info.item_count, _ = endian.get_u32(payload[4:8], .Little)
 	info.popup_visible = payload[8] == 1
 	return info, .None
+}
+
+// Encodes a popup history action and its entry hash.
+@(require_results)
+encode_popup_hash :: proc(buf: []byte, kind: Command_Kind, hash: u64) -> (int, Frame_Error) {
+	if kind != .Popup_Copied && kind != .Popup_Pin && kind != .Popup_Delete {
+		return 0, .Unknown_Kind
+	}
+	if len(buf) < HEADER_SIZE + 8 {
+		return 0, .Buffer_Too_Small
+	}
+	_, err := encode_header(buf, {kind, 8})
+	if err != .None {
+		return 0, err
+	}
+	_ = endian.put_u64(buf[HEADER_SIZE:], .Little, hash)
+	return HEADER_SIZE + 8, .None
+}
+
+// Decodes the hash in a popup history action.
+@(require_results)
+decode_popup_hash :: proc(payload: []byte) -> (u64, Frame_Error) {
+	if len(payload) != 8 {
+		return 0, .Bad_Payload_Length
+	}
+	hash, _ := endian.get_u64(payload, .Little)
+	return hash, .None
 }

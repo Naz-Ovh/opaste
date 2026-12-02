@@ -12,7 +12,13 @@ LISTEN_BACKLOG :: 16
 IO_TIMEOUT_MS :: 1000
 
 // Errors from transport, framing, system calls, or allocation.
-Error :: union #shared_nil {Socket_Error, Frame_Error, linux.Errno, runtime.Allocator_Error}
+Error :: union #shared_nil {
+	Socket_Error,
+	Frame_Error,
+	linux.Errno,
+	runtime.Allocator_Error,
+	os.Error,
+}
 
 // Listening socket and its address; a zero value is not listening.
 Server :: struct {
@@ -203,7 +209,14 @@ read_exact :: proc(fd: linux.Fd, buf: []byte) -> Error {
 
 // Reads a request; the daemon passes context.temp_allocator.
 @(require_results)
-read_request :: proc(conn: linux.Fd, allocator := context.allocator) -> (header: Header, payload: []byte, err: Error) {
+read_request :: proc(
+	conn: linux.Fd,
+	allocator := context.allocator,
+) -> (
+	header: Header,
+	payload: []byte,
+	err: Error,
+) {
 	buf: [HEADER_SIZE]byte
 	if read_err := read_exact(conn, buf[:]); read_err != nil {
 		return {}, nil, read_err
@@ -267,6 +280,28 @@ send_command :: proc(addr: linux.Sock_Addr_Un, kind: Command_Kind) -> Error {
 		return frame_err
 	}
 	return write_all(fd, buf[:])
+}
+
+// Sends a toggle with its activation token.
+@(require_results)
+send_toggle :: proc(addr: linux.Sock_Addr_Un, token: string) -> Error {
+	addr := addr
+	fd, err := connect_client(&addr)
+	if err != nil {
+		return err
+	}
+	defer _ = linux.close(fd)
+	token := token
+	if len(token) > MAX_TOKEN {
+		token = ""
+	}
+	buf: [HEADER_SIZE + MAX_TOKEN]byte
+	_, frame_err := encode_header(buf[:], {kind = .Toggle, payload_len = u32(len(token))})
+	if frame_err != .None {
+		return frame_err
+	}
+	copy(buf[HEADER_SIZE:], transmute([]byte)token)
+	return write_all(fd, buf[:HEADER_SIZE + len(token)])
 }
 
 // Requests and reads daemon status.

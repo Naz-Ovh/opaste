@@ -10,6 +10,7 @@ import "core:os"
 Command :: enum u8 {
 	None,
 	Daemon,
+	Popup,
 	Toggle,
 	Quit,
 	Status,
@@ -37,6 +38,8 @@ parse_command :: proc(word: string) -> Command {
 	switch word {
 	case "daemon":
 		return .Daemon
+	case "popup":
+		return .Popup
 	case "toggle":
 		return .Toggle
 	case "quit":
@@ -103,7 +106,13 @@ run :: proc(args: []string) -> int {
 		fmt.eprint(USAGE)
 		return 2
 	case .Daemon:
-		if err := app.daemon(); err != nil {return report_app_error("daemon", err)}
+		if err := app.daemon(); err != nil {
+			return report_app_error("daemon", err)
+		}
+	case .Popup:
+		if err := app.popup_main(); err != nil {
+			return report_app_error("popup", err)
+		}
 	case .Gnome_Setup:
 		if err := app.gnome_setup(); err != nil {
 			return report_app_error("gnome", err)
@@ -127,12 +136,18 @@ run :: proc(args: []string) -> int {
 			fmt.println("opaste: GNOME panel icon hidden.")
 		}
 	case .Toggle:
-		if err := app.send(.Toggle); err != nil {return report_error("toggle", err)}
+		if err := app.toggle(); err != nil {
+			return report_error("toggle", err)
+		}
 	case .Quit:
-		if err := app.send(.Quit); err != nil {return report_error("quit", err)}
+		if err := app.send(.Quit); err != nil {
+			return report_error("quit", err)
+		}
 	case .Status:
 		info, err := app.query_status()
-		if err != nil {return report_error("status", err)}
+		if err != nil {
+			return report_error("status", err)
+		}
 		visibility := "visible" if info.popup_visible else "hidden"
 		fmt.printf(
 			"opaste: running (pid %d), popup %s, %d items\n",

@@ -24,7 +24,14 @@ Filter_Hit :: struct {
 
 // Returns matching handles, best first; an empty query lists pinned entries first, then by recency.
 @(require_results)
-filter :: proc(s: ^Store, query: string, allocator := context.allocator) -> (result: []Clip_Handle, err: runtime.Allocator_Error) {
+filter :: proc(
+	s: ^Store,
+	query: string,
+	allocator := context.allocator,
+) -> (
+	result: []Clip_Handle,
+	err: runtime.Allocator_Error,
+) {
 	if len(query) == 0 {
 		result = make([]Clip_Handle, len(s.order), allocator) or_return
 		n := 0

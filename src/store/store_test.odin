@@ -1,6 +1,7 @@
 #+private
 package store
 
+import "core:bytes"
 import "core:fmt"
 import "core:hash/xxhash"
 import "core:os"
@@ -275,4 +276,60 @@ test_preview_cuts_at_rune_boundary :: proc(t: ^testing.T) {
 test_destroy_zero_store :: proc(t: ^testing.T) {
 	s: Store
 	destroy(&s)
+}
+
+// Checks promotion changes recency and rejects stale handles.
+@(test)
+test_promote :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	first, err := push_text(&s, "first", 1)
+	testing.expect(t, err == nil)
+	_, err = push_text(&s, "second", 2)
+	testing.expect(t, err == nil)
+	testing.expect(t, promote(&s, first, 3))
+	testing.expect_value(t, ordered(&s)[0], first)
+	meta, _, found := get(&s, first)
+	testing.expect(t, found && meta.timestamp == 3)
+	_, err = remove(&s, first)
+	testing.expect(t, err == nil)
+	testing.expect(t, !promote(&s, first, 4))
+}
+
+// Checks sidecar validation and removal with its image entry.
+@(test)
+test_thumbnail_sidecar :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+	reader: bytes.Reader
+	h, err := push_reader(&s, .Image, bytes.reader_init(&reader, []u8{1, 2, 3}), 1)
+	testing.expect(t, err == nil)
+	meta, _, _ := get(&s, h)
+	pixels := [8]u8{1, 2, 3, 4, 5, 6, 7, 8}
+	testing.expect(t, save_thumb(&s, meta.hash, 2, 1, pixels[:]) == nil)
+	w, height, loaded, load_err := load_thumb(&s, meta.hash)
+	testing.expect(t, load_err == nil && w == 2 && height == 1 && bytes.equal(loaded, pixels[:]))
+	delete(loaded)
+	path, path_err := thumb_path(&s, meta.hash)
+	testing.expect(t, path_err == nil)
+	defer delete(path, s.allocator)
+	testing.expect(t, os.write_entire_file(path, []u8{0, 1, 2}) == nil)
+	_, _, _, load_err = load_thumb(&s, meta.hash)
+	testing.expect(t, load_err != nil)
+	testing.expect(t, save_thumb(&s, meta.hash, 2, 1, pixels[:]) == nil)
+	bad := [16]u8{'X', 'P', 'T', 'H', 2, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8}
+	testing.expect(t, os.write_entire_file(path, bad[:]) == nil)
+	_, _, _, load_err = load_thumb(&s, meta.hash)
+	testing.expect(t, load_err != nil)
+	found, remove_err := remove(&s, h)
+	testing.expect(t, found && remove_err == nil)
+	_, _, _, load_err = load_thumb(&s, meta.hash)
+	missing, is_os := load_err.(os.Error)
+	testing.expect(t, is_os && missing == .Not_Exist)
 }
