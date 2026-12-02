@@ -13,3 +13,5 @@ The extension forwards copies to the daemon, skips password-manager hints and op
 When data-control is unavailable and the extension is installed, the daemon reports that clipboard capture uses the GNOME extension. Otherwise it reports that clipboard capture is unavailable.
 
 Setup writes an XDG autostart entry to start the daemon at login. Removal deletes the entry.
+
+Setup also installs the opaste icon. The app icon goes into the user's icon theme with a hidden desktop entry, so the popup window shows the opaste icon in GNOME. The entry adds no launcher to the app grid. The panel icon is a one-color symbolic icon that ships with the extension; GNOME recolors it to match the panel. Removal deletes both icons and the entry. The installer runs setup on GNOME, so a GNOME install gets the icons automatically.

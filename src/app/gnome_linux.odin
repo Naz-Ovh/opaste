@@ -1,47 +1,27 @@
 package app
 
 import "core:fmt"
-import "core:io"
 import "core:os"
 import "core:strings"
 
 GNOME_METADATA :: #load("../../gnome/metadata.json", string)
 GNOME_EXTENSION :: #load("../../gnome/extension.js", string)
+// The one-color panel icon; the "-symbolic.svg" name lets GNOME recolor it to the theme.
+GNOME_PANEL_ICON :: #load("../../design/logo/opaste-symbolic.svg", string)
+GNOME_PANEL_ICON_FILE :: "opaste-symbolic.svg"
 
 // Installs the embedded extension files using atomic replacement.
 @(require_results)
 install_extension_files :: proc(ext_dir: string) -> Error {
-	if err := os.make_directory_all(ext_dir); err != nil && err != .Exist {
-		return err
-	}
-	names := [2]string{"metadata.json", "extension.js"}
-	contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
+	names := [3]string{"metadata.json", "extension.js", GNOME_PANEL_ICON_FILE}
+	contents := [3]string{GNOME_METADATA, GNOME_EXTENSION, GNOME_PANEL_ICON}
 	for name, i in names {
 		path, e := os.join_path({ext_dir, name}, context.temp_allocator)
 		if e != nil {
 			return e
 		}
-		tmp, te := strings.concatenate({path, ".tmp"}, context.temp_allocator)
-		if te != nil {
-			return te
-		}
-		file, oe := os.open(tmp, {.Write, .Create, .Trunc}, os.perm(0o644))
-		if oe != nil {
-			return oe
-		}
-		n, we := os.write(file, transmute([]byte)contents[i])
-		ce := os.close(file)
-		if we != nil {
+		if we := write_file_atomic(path, contents[i]); we != nil {
 			return we
-		}
-		if n != len(contents[i]) {
-			return os.Error(io.Error.Short_Write)
-		}
-		if ce != nil {
-			return ce
-		}
-		if re := os.rename(tmp, path); re != nil {
-			return re
 		}
 	}
 	return nil
@@ -111,6 +91,14 @@ gnome_setup :: proc() -> Error {
 	if err := install_extension_files(dir); err != nil {
 		return err
 	}
+	icon, icon_ok := app_icon_path(context.temp_allocator)
+	entry, entry_ok := desktop_entry_path(context.temp_allocator)
+	if !icon_ok || !entry_ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	if err := install_desktop_files(icon, entry); err != nil {
+		return err
+	}
 	config, found := config_dir(context.temp_allocator)
 	if !found {
 		return Daemon_Error.No_Data_Dir
@@ -176,6 +164,14 @@ gnome_remove :: proc() -> Error {
 		return Daemon_Error.No_Data_Dir
 	}
 	if err := remove_autostart(path); err != nil {
+		return err
+	}
+	icon, icon_ok := app_icon_path(context.temp_allocator)
+	entry, entry_ok := desktop_entry_path(context.temp_allocator)
+	if !icon_ok || !entry_ok {
+		return Daemon_Error.No_Data_Dir
+	}
+	if err := remove_desktop_files(icon, entry); err != nil {
 		return err
 	}
 	_, _ = gnome_extensions_tool("disable")

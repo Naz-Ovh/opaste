@@ -1,6 +1,6 @@
 {
   "uuid": "opaste@opaste",
-  "name": "Opase Bridge",
+  "name": "Opaste Bridge",
   "description": "Sends clipboard changes to the opaste daemon. Nothing else.",
   "shell-version": [
     "46",

@@ -35,6 +35,10 @@ The toggle client forwards `XDG_ACTIVATION_TOKEN` in the Toggle payload. The dae
 
 GNOME setup atomically writes an autostart desktop entry under `$XDG_CONFIG_HOME/autostart`, falling back to `$HOME/.config/autostart`. The entry runs the absolute executable path with the `daemon` argument; GNOME removal deletes it.
 
+The logo files in `design/logo/` are embedded at build time. `install_extension_files` writes `opaste-symbolic.svg` beside the extension for the panel icon. `install_desktop_files` writes the app icon to `icons/hicolor/scalable/apps/opaste.svg` and a hidden `applications/opaste.desktop` entry under `$XDG_DATA_HOME`, falling back to `$HOME/.local/share`. The entry has `Icon=opaste` and runs the executable path with `toggle`. Its name matches the popup window's `opaste` app ID, so GNOME shows the icon for that window. `remove_desktop_files` deletes both files on GNOME removal.
+
+`write_file_atomic` writes every installed file: the extension files, the autostart entry, the app icon and the desktop entry. It writes a mode 0644 temporary file in the target folder, then renames it over the target. `desktop_exec_arg` encodes the executable path for both desktop entries. It wraps the path in double quotes when it has a space or another reserved character, escapes it following the Desktop Entry spec, and writes `%` as `%%`.
+
 The daemon starts `opaste popup` with a socket pair as stdin and forwards the toggle's activation token in its environment. It monitors the child channel and process descriptor in epoll. Copy, pin, and delete messages identify entries by hash; the daemon applies each operation and saves the index. Captures and pin/delete changes prompt an index reload in the active child.
 
 The child loads its own history and opens the GUI and text engine. It destroys the window, text state, and popup arena on hide. A child that copied an entry keeps its Wayland connection until clipboard ownership is lost. The daemon retains the channel and process descriptor for up to four serving children, reaps exits, and kills the oldest on overflow. Shutdown kills and reaps every remaining child.

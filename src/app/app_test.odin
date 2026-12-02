@@ -143,8 +143,8 @@ when ODIN_OS == .Linux {
 		defer delete(ext)
 		testing.expect(t, install_extension_files(ext) == nil)
 		testing.expect(t, install_extension_files(ext) == nil)
-		contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
-		for name, i in ([2]string{"metadata.json", "extension.js"}) {
+		contents := [3]string{GNOME_METADATA, GNOME_EXTENSION, GNOME_PANEL_ICON}
+		for name, i in ([3]string{"metadata.json", "extension.js", GNOME_PANEL_ICON_FILE}) {
 			path, e := os.join_path({ext, name}, context.allocator)
 			if !testing.expect(t, e == nil) {
 				return

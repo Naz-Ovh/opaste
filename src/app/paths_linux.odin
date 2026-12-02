@@ -64,6 +64,28 @@ gnome_extension_dir :: proc(allocator := context.allocator) -> (dir: string, ok:
 	return result, err == nil
 }
 
+// Resolves the app icon path in the user's hicolor icon theme.
+@(require_results)
+app_icon_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+	base, found := base_dir("XDG_DATA_HOME", "/.local/share", context.temp_allocator)
+	if !found {
+		return "", false
+	}
+	result, err := strings.concatenate({base, "/icons/hicolor/scalable/apps/opaste.svg"}, allocator)
+	return result, err == nil
+}
+
+// Resolves the desktop entry path; its name matches the popup window's app_id.
+@(require_results)
+desktop_entry_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+	base, found := base_dir("XDG_DATA_HOME", "/.local/share", context.temp_allocator)
+	if !found {
+		return "", false
+	}
+	result, err := strings.concatenate({base, "/applications/opaste.desktop"}, allocator)
+	return result, err == nil
+}
+
 // Resolves the login autostart entry path.
 @(require_results)
 autostart_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {

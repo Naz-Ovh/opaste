@@ -1,7 +1,6 @@
 package app
 
 import "base:runtime"
-import "core:io"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -31,13 +30,14 @@ autostart_entry :: proc(
 	exe: string,
 	allocator := context.allocator,
 ) -> (
-	string,
-	runtime.Allocator_Error,
+	entry: string,
+	err: runtime.Allocator_Error,
 ) {
+	arg := desktop_exec_arg(exe, context.temp_allocator) or_return
 	return strings.concatenate(
 		{
 			"[Desktop Entry]\nType=Application\nName=opaste\nComment=Clipboard history daemon\nExec=",
-			exe,
+			arg,
 			" daemon\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
 		},
 		allocator,
@@ -55,36 +55,7 @@ write_autostart :: proc(path: string) -> os.Error {
 	if alloc_err != nil {
 		return alloc_err
 	}
-	dir, _ := os.split_path(path)
-	if dir_err := os.make_directory_all(dir); dir_err != nil && dir_err != .Exist {
-		return dir_err
-	}
-	file, temp_err := os.create_temp_file(dir, ".opaste-*")
-	if temp_err != nil {
-		return temp_err
-	}
-	tmp, name_err := strings.clone(os.name(file), context.temp_allocator)
-	if name_err != nil {
-		_ = os.close(file)
-		return name_err
-	}
-	defer _ = os.remove(tmp)
-	mode_err := os.fchmod(file, os.perm(0o644))
-	n, write_err := os.write(file, transmute([]byte)entry)
-	close_err := os.close(file)
-	if mode_err != nil {
-		return mode_err
-	}
-	if write_err != nil {
-		return write_err
-	}
-	if n != len(entry) {
-		return io.Error.Short_Write
-	}
-	if close_err != nil {
-		return close_err
-	}
-	return os.rename(tmp, path)
+	return write_file_atomic(path, entry)
 }
 
 // Removes the login autostart entry if present.

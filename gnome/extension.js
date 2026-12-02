@@ -133,7 +133,8 @@ export default class Opaste extends Extension {
     _syncIcon() {
         if (GLib.file_test(ICON_FLAG, GLib.FileTest.EXISTS) && !this._icon) {
             this._icon = new PanelMenu.Button(0.0, 'opaste', true);
-            this._icon.add_child(new St.Icon({icon_name: 'edit-paste-symbolic', style_class: 'system-status-icon'}));
+            const gicon = Gio.icon_new_for_string(`${this.path}/opaste-symbolic.svg`);
+            this._icon.add_child(new St.Icon({gicon, style_class: 'system-status-icon'}));
             this._icon.connect('button-press-event', this._guard(() => {
                 this._send(new Uint8Array([1, 0, 0, 0, 0]), null);
                 return Clutter.EVENT_STOP;
