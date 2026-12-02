@@ -114,12 +114,22 @@ run :: proc(args: []string) -> int {
 			return report_app_error("popup", err)
 		}
 	case .Gnome_Setup:
-		if err := app.gnome_setup(); err != nil {
+		result, err := app.gnome_setup()
+		if err != nil {
 			return report_app_error("gnome", err)
 		}
-		fmt.println(
-			"opaste: GNOME extension installed and enabled. Log out and back in once so GNOME Shell loads it.",
-		)
+		switch result {
+		case .Installed:
+			fmt.println(
+				"opaste: GNOME extension installed and enabled. Log out and back in once so GNOME Shell loads it.",
+			)
+		case .Updated:
+			fmt.println(
+				"opaste: GNOME extension updated. Log out and back in so GNOME Shell loads the new version.",
+			)
+		case .Unchanged:
+			fmt.println("opaste: GNOME setup is already up to date.")
+		}
 	case .Gnome_Remove:
 		if err := app.gnome_remove(); err != nil {
 			return report_app_error("gnome", err)

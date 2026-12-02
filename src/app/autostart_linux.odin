@@ -55,7 +55,8 @@ write_autostart :: proc(path: string) -> os.Error {
 	if alloc_err != nil {
 		return alloc_err
 	}
-	return write_file_atomic(path, entry)
+	_, write_err := write_file_if_changed(path, entry)
+	return write_err
 }
 
 // Removes the login autostart entry if present.

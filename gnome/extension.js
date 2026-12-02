@@ -12,6 +12,8 @@ const ICON_FLAG = GLib.get_user_config_dir() + '/opaste/gnome-icon';
 const MIMES = ['text/uri-list', 'text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'image/png'];
 const SKIP = ['application/x-opaste-owned', 'x-kde-passwordManagerHint'];
 const MAX = 64 * 1024 * 1024 - 256;
+// A capture that has not finished by then is abandoned, so one stuck app cannot block later copies.
+const CAPTURE_TIMEOUT = 10;
 
 export default class Opaste extends Extension {
     // Connect clipboard and icon events.
@@ -43,7 +45,7 @@ export default class Opaste extends Extension {
             console.warn('opaste: daemon not reachable');
         }
     }
-    // Capture one clipboard selection at a time.
+    // Capture one clipboard selection at a time, giving up after CAPTURE_TIMEOUT seconds.
     _capture() {
         if (this._busy) {
             this._pending = true;
@@ -51,15 +53,33 @@ export default class Opaste extends Extension {
         }
         this._busy = true;
         const cancel = this._cancel;
+        const op = new Gio.Cancellable();
+        let finished = false;
         const done = () => {
+            if (finished)
+                return;
+            finished = true;
             if (this._cancel !== cancel)
                 return;
+            if (this._timeout) {
+                GLib.Source.remove(this._timeout);
+                this._timeout = 0;
+            }
+            this._op = null;
             this._busy = false;
             if (this._pending) {
                 this._pending = false;
                 this._capture();
             }
         };
+        this._op = op;
+        this._timeout = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CAPTURE_TIMEOUT, () => {
+            this._timeout = 0;
+            console.warn('opaste: clipboard capture timed out');
+            op.cancel();
+            done();
+            return GLib.SOURCE_REMOVE;
+        });
         try {
             const clipboard = St.Clipboard.get_default();
             const types = clipboard.get_mimetypes(St.ClipboardType.CLIPBOARD);
@@ -68,7 +88,7 @@ export default class Opaste extends Extension {
                 return done();
             clipboard.get_content(St.ClipboardType.CLIPBOARD, mime, (_c, bytes) => {
                 try {
-                    if (this._cancel !== cancel)
+                    if (this._cancel !== cancel || op.is_cancelled())
                         return;
                     const size = bytes?.get_size() ?? 0;
                     if (!size || size > MAX)
@@ -80,7 +100,7 @@ export default class Opaste extends Extension {
                     let offset = 6;
                     for (const char of mime)
                         header[offset++] = char.charCodeAt(0);
-                    this._send(header, bytes, done);
+                    this._send(header, bytes, done, op);
                 } catch (e) {
                     this._error();
                     done();
@@ -91,12 +111,12 @@ export default class Opaste extends Extension {
             done();
         }
     }
-    // Stream a frame to the daemon.
-    _send(header, bytes, done = () => {}) {
+    // Stream a frame to the daemon; op cancels it when a capture times out.
+    _send(header, bytes, done = () => {}, op = this._cancel) {
         const cancel = this._cancel;
         let conn = null;
         const fail = () => {
-            if (this._cancel === cancel)
+            if (this._cancel === cancel && !op.is_cancelled())
                 this._error();
             try {
                 conn?.close(null);
@@ -108,12 +128,12 @@ export default class Opaste extends Extension {
             const input = Gio.MemoryInputStream.new_from_bytes(new GLib.Bytes(header));
             if (bytes)
                 input.add_bytes(bytes);
-            new Gio.SocketClient().connect_async(Gio.UnixSocketAddress.new(SOCKET), cancel, (client, result) => {
+            new Gio.SocketClient().connect_async(Gio.UnixSocketAddress.new(SOCKET), op, (client, result) => {
                 try {
                     conn = client.connect_finish(result);
-                    if (this._cancel !== cancel)
+                    if (this._cancel !== cancel || op.is_cancelled())
                         return conn.close(null);
-                    conn.get_output_stream().splice_async(input, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET, GLib.PRIORITY_DEFAULT, cancel, (stream, result) => {
+                    conn.get_output_stream().splice_async(input, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET, GLib.PRIORITY_DEFAULT, op, (stream, result) => {
                         try {
                             stream.splice_finish(result);
                             done();
@@ -148,10 +168,14 @@ export default class Opaste extends Extension {
     // Disconnect and release all extension state.
     disable() {
         this._cancel.cancel();
+        this._op?.cancel();
+        if (this._timeout)
+            GLib.Source.remove(this._timeout);
         this._selection.disconnect(this._signal);
         this._monitor.cancel();
         this._icon?.destroy();
-        this._cancel = this._selection = this._signal = this._monitor = this._icon = null;
+        this._cancel = this._selection = this._signal = this._monitor = this._icon = this._op = null;
         this._busy = this._pending = this._warned = null;
+        this._timeout = 0;
     }
 }

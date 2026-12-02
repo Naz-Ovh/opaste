@@ -110,6 +110,16 @@ write_file_atomic :: proc(path, contents: string) -> os.Error {
 	return os.rename(tmp, path)
 }
 
+// Writes a file atomically unless it already holds these contents; reports whether it wrote.
+@(require_results)
+write_file_if_changed :: proc(path, contents: string) -> (changed: bool, err: os.Error) {
+	current, read_err := os.read_entire_file(path, context.temp_allocator)
+	if read_err == nil && string(current) == contents {
+		return false, nil
+	}
+	return true, write_file_atomic(path, contents)
+}
+
 // Installs the app icon and the desktop entry for the running executable.
 @(require_results)
 install_desktop_files :: proc(icon_path, entry_path: string) -> os.Error {
@@ -121,8 +131,9 @@ install_desktop_files :: proc(icon_path, entry_path: string) -> os.Error {
 	if alloc_err != nil {
 		return alloc_err
 	}
-	write_file_atomic(icon_path, APP_ICON) or_return
-	return write_file_atomic(entry_path, entry)
+	_ = write_file_if_changed(icon_path, APP_ICON) or_return
+	_ = write_file_if_changed(entry_path, entry) or_return
+	return nil
 }
 
 // Removes the app icon and the desktop entry if present.

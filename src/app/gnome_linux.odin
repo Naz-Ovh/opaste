@@ -10,21 +10,38 @@ GNOME_EXTENSION :: #load("../../gnome/extension.js", string)
 GNOME_PANEL_ICON :: #load("../../design/logo/opaste-symbolic.svg", string)
 GNOME_PANEL_ICON_FILE :: "opaste-symbolic.svg"
 
-// Installs the embedded extension files using atomic replacement.
+// What GNOME setup did to the extension files; GNOME Shell loads new files only at login.
+Gnome_Setup_Result :: enum {
+	Unchanged,
+	Installed,
+	Updated,
+}
+
+// Installs the embedded extension files, rewriting only those that differ.
 @(require_results)
-install_extension_files :: proc(ext_dir: string) -> Error {
+install_extension_files :: proc(ext_dir: string) -> (result: Gnome_Setup_Result, err: Error) {
 	names := [3]string{"metadata.json", "extension.js", GNOME_PANEL_ICON_FILE}
 	contents := [3]string{GNOME_METADATA, GNOME_EXTENSION, GNOME_PANEL_ICON}
 	for name, i in names {
 		path, e := os.join_path({ext_dir, name}, context.temp_allocator)
 		if e != nil {
-			return e
+			return result, e
 		}
-		if we := write_file_atomic(path, contents[i]); we != nil {
-			return we
+		existed := os.exists(path)
+		changed, we := write_file_if_changed(path, contents[i])
+		if we != nil {
+			return result, we
+		}
+		if !changed {
+			continue
+		}
+		if !existed {
+			result = .Installed
+		} else if result != .Installed {
+			result = .Updated
 		}
 	}
-	return nil
+	return result, nil
 }
 
 // Removes the installed extension directory.
@@ -81,31 +98,29 @@ gnome_extensions_tool :: proc(action: string) -> (ok: bool, message: string) {
 	return state.exited && state.exit_code == 0, message
 }
 
-// Installs and enables the GNOME extension.
+// Installs and enables the GNOME extension; safe to repeat, as each step skips what already matches.
 @(require_results)
-gnome_setup :: proc() -> Error {
+gnome_setup :: proc() -> (result: Gnome_Setup_Result, err: Error) {
 	dir, ok := gnome_extension_dir(context.temp_allocator)
 	if !ok {
-		return Daemon_Error.No_Data_Dir
+		return result, Daemon_Error.No_Data_Dir
 	}
-	if err := install_extension_files(dir); err != nil {
-		return err
-	}
+	result = install_extension_files(dir) or_return
 	icon, icon_ok := app_icon_path(context.temp_allocator)
 	entry, entry_ok := desktop_entry_path(context.temp_allocator)
 	if !icon_ok || !entry_ok {
-		return Daemon_Error.No_Data_Dir
+		return result, Daemon_Error.No_Data_Dir
 	}
-	if err := install_desktop_files(icon, entry); err != nil {
-		return err
+	if desktop_err := install_desktop_files(icon, entry); desktop_err != nil {
+		return result, desktop_err
 	}
 	config, found := config_dir(context.temp_allocator)
 	if !found {
-		return Daemon_Error.No_Data_Dir
+		return result, Daemon_Error.No_Data_Dir
 	}
 	// The extension watches a file in this folder; a missing folder makes GLib poll for it.
-	if err := os.make_directory_all(config); err != nil && err != .Exist {
-		return err
+	if dir_err := os.make_directory_all(config); dir_err != nil && dir_err != .Exist {
+		return result, dir_err
 	}
 	message, enabled := update_gsettings_list(
 		"org.gnome.shell",
@@ -137,22 +152,22 @@ gnome_setup :: proc() -> Error {
 	}
 	if !enabled {
 		fmt.eprintfln("opaste: GNOME extension installed, but enabling it failed: %s", message)
-		return Daemon_Error.Gnome_Enable_Failed
+		return result, Daemon_Error.Gnome_Enable_Failed
 	}
 	message, enabled = gnome_shortcut_setup()
 	if !enabled {
 		fmt.eprintfln("opaste: GNOME extension enabled, but setting Super+V failed: %s", message)
-		return Daemon_Error.Gnome_Shortcut_Failed
+		return result, Daemon_Error.Gnome_Shortcut_Failed
 	}
 	path, path_ok := autostart_path(context.temp_allocator)
 	if !path_ok {
-		return Daemon_Error.No_Data_Dir
+		return result, Daemon_Error.No_Data_Dir
 	}
 	if write_err := write_autostart(path); write_err != nil {
 		fmt.eprintfln("opaste: could not write the login autostart entry: %v", write_err)
-		return Daemon_Error.Autostart_Failed
+		return result, Daemon_Error.Autostart_Failed
 	}
-	return nil
+	return result, nil
 }
 
 // Disables and removes the GNOME extension.
