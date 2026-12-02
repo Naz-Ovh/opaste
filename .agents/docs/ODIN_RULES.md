@@ -21,11 +21,12 @@ Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`). Patterns distilled from 
 - Group allocations by lifetime using `core:mem/virtual` arenas (`vmem.Arena`) and `context.temp_allocator` rather than scattered per-item heap `new`/`free`.
 - Call `free_all(context.temp_allocator)` at the end of every event-loop iteration or UI frame.
 - Every allocating procedure must accept an explicit `allocator := context.allocator` (or `^vmem.Arena`) and pair resource acquisition with an immediate `defer`.
-- In debug builds (`when ODIN_DEBUG`), wire `mem.Tracking_Allocator` into `context.allocator` in `main` and report leaks/bad frees on shutdown:
+- In debug builds (`when ODIN_DEBUG`), run the program under `mem.Tracking_Allocator` and report leaks/bad frees on shutdown. Keep the tracking in its own always-compiled procedure: if `core:mem` is used only inside a `when ODIN_DEBUG` block, non-debug builds fail the vet gate with "'mem' declared but not used". See `src/main.odin`:
   ```odin
-  when ODIN_DEBUG {
+  run_with_leak_report :: proc(args: []string) -> int {
   	track: mem.Tracking_Allocator
   	mem.tracking_allocator_init(&track, context.allocator)
+  	defer mem.tracking_allocator_destroy(&track)
   	context.allocator = mem.tracking_allocator(&track)
   	defer {
   		for _, leak in track.allocation_map {
@@ -34,7 +35,18 @@ Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`). Patterns distilled from 
   		for bad in track.bad_free_array {
   			fmt.eprintf("%v bad free\n", bad.location)
   		}
-  		mem.tracking_allocator_destroy(&track)
+  	}
+  	return run(args)
+  }
+
+  main :: proc() {
+  	when ODIN_DEBUG {
+  		exit_code := run_with_leak_report(os.args[1:])
+  	} else {
+  		exit_code := run(os.args[1:])
+  	}
+  	if exit_code != 0 {
+  		os.exit(exit_code) // os.exit skips defers, so call it only after the report ran.
   	}
   }
   ```
@@ -66,9 +78,9 @@ Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`). Patterns distilled from 
 ## 8. Mandatory Strict Vetting & Lean Build Gate
 - Every code change must pass strict compiler vetting with zero warnings:
   ```bash
-  odin check . -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+  just check   # odin check src -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
   ```
-- Cover core logic with focused `@(test)` procedures passing `odin test .`.
+- Cover core logic with focused `@(test)` procedures passing `just test` (`odin test src -all-packages` with the same flags).
 - Build release binaries with `-o:size` (or `-o:speed`), `-lto:thin`, and `-min-link-libs` to minimize binary size and resident memory.
 
 ## 9. Minimal Dependencies & Strict C FFI Boundaries

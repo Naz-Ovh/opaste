@@ -1,4 +1,4 @@
-# Architecture — Odin Clipboard Manager
+# Architecture — opaste
 
 This document defines the system architecture for an ultra-lightweight, Wayland-first clipboard manager written in Odin (`dev-2026-12+`).
 
@@ -18,19 +18,19 @@ This document defines the system architecture for an ultra-lightweight, Wayland-
 
 A single compiled binary serves two roles. This design avoids polling and works across every Wayland compositor.
 
-1. **Daemon (`clip daemon`):**
-   Runs silently in the background. It holds the clipboard history store, watches clipboard changes, and listens on a Unix domain socket (`$XDG_RUNTIME_DIR/clip.sock`).
-2. **Trigger (`clip toggle`):**
-   A short-lived command bound to your desktop shortcut (such as `Super+V`). It sends a single command byte to `$XDG_RUNTIME_DIR/clip.sock` and exits in under 1 ms.
+1. **Daemon (`opaste daemon`):**
+   Runs silently in the background. It holds the clipboard history store, watches clipboard changes, and listens on a Unix domain socket (`$XDG_RUNTIME_DIR/opaste.sock`).
+2. **Trigger (`opaste toggle`):**
+   A short-lived command bound to your desktop shortcut (such as `Super+V`). It sends a single command byte to `$XDG_RUNTIME_DIR/opaste.sock` and exits in under 1 ms.
 
 The daemon wakes from `epoll_wait`, builds the centered popup, handles keyboard input, copies the selected entry back to the clipboard, and tears down the popup UI.
 
 ```text
 Shortcut (Super+V)
-   └─► clip toggle ─► Unix Socket ($XDG_RUNTIME_DIR/clip.sock)
+   └─► opaste toggle ─► Unix Socket ($XDG_RUNTIME_DIR/opaste.sock)
                            │
                            ▼ (wakes epoll_wait from 0% CPU sleep)
-                      clip daemon
+                      opaste daemon
                       ├── store (compact #soa metadata + handle_map)
                       ├── platform (Wayland clipboard + IPC)
                       └── ui (lazy wl_shm popup; destroyed on hide)
@@ -48,7 +48,7 @@ Wayland compositors fall into two groups for background clipboard access and cen
 
 ### B. GNOME Wayland (Mutter, e.g., Ubuntu GNOME)
 - **Protocol limitation:** GNOME's Mutter intentionally omits both `ext-data-control-v1` and `zwlr-layer-shell-v1` for focus-security reasons.
-- **Zero-X11 solution:** Pair the Odin daemon with a tiny, optional GNOME Shell extension bridge (~50 lines of JS). The bridge listens to `Meta.Selection` (`owner-changed`) and forwards clipboard updates and shortcut toggles over `$XDG_RUNTIME_DIR/clip.sock`.
+- **Zero-X11 solution:** Pair the Odin daemon with a tiny, optional GNOME Shell extension bridge (~50 lines of JS). The bridge listens to `Meta.Selection` (`owner-changed`) and forwards clipboard updates and shortcut toggles over `$XDG_RUNTIME_DIR/opaste.sock`.
 - **Centered popup:** Use a standard `xdg-shell` toplevel window sized and focused as a centered dialog.
 
 Both adapters emit the exact same OS-agnostic `Clipboard_Event` union into the core application loop.
@@ -82,7 +82,7 @@ Memory is strictly separated by lifetime:
 ### Deduplication & Disk Spill
 - **Fast deduplication:** Hash every incoming payload with `xxhash.XXH3_64`. Matching entries move to the front instead of duplicating memory.
 - **Bounded RAM:** Small UTF-8 text entries (up to 8 KB, capped at 200 items) live in compact memory (~1 MB ceiling).
-- **Lazy disk spill:** Payloads larger than 8 KB (such as screenshots or large text dumps) stream through a 16 KB stack buffer (`core:io`) to `$XDG_DATA_HOME/clip/blobs/<hash>` and load only when pasted or previewed.
+- **Lazy disk spill:** Payloads larger than 8 KB (such as screenshots or large text dumps) stream through a 16 KB stack buffer (`core:io`) to `$XDG_DATA_HOME/opaste/blobs/<hash>` and load only when pasted or previewed.
 - **Atomic persistence:** Save the history index using `os.create_temp_file`, write, close, and `os.rename` so crashes never corrupt stored history.
 
 ---
@@ -106,7 +106,7 @@ src/
 │   └── wayland_linux.odin  # Isolated libwayland-client & xkbcommon FFI bindings
 ├── ipc/
 │   ├── ipc.odin            # Minimal binary IPC message definitions
-│   └── ipc_linux.odin      # Unix socket ($XDG_RUNTIME_DIR/clip.sock) server/client
+│   └── ipc_linux.odin      # Unix socket ($XDG_RUNTIME_DIR/opaste.sock) server/client
 └── ui/
     ├── state.odin          # OS-agnostic keyboard navigation & selection state
     ├── render.odin         # Software 2D pixel renderer + stb/truetype glyphs
@@ -133,6 +133,6 @@ Per project rules, no external dependency is installed without user approval.
 ## 8. Phased Roadmap
 
 1. **Phase 1 — Core Store (`src/store/`):** `handle_map` + `#soa` metadata, `xxhash` deduplication, fuzzy filter, disk spill, atomic persistence, and zero-leak `@(test)` coverage.
-2. **Phase 2 — IPC & Idle Daemon (`src/ipc/`, `src/main.odin`):** `epoll_wait` daemon + `clip toggle` CLI proving `0%` idle CPU and `<2 MB` idle RSS.
+2. **Phase 2 — IPC & Idle Daemon (`src/ipc/`, `src/main.odin`):** `epoll_wait` daemon + `opaste toggle` CLI proving `0%` idle CPU and `<2 MB` idle RSS.
 3. **Phase 3 — Linux Wayland Capture (`src/platform/`):** `ext-data-control-v1` / `zwlr-data-control-v1` backend plus the optional GNOME Shell bridge.
 4. **Phase 4 — Lazy Centered Popup (`src/ui/`):** `wl_shm` software renderer, `stb/truetype` text, `xkbcommon` keyboard navigation, and verified post-hide RSS decommit.

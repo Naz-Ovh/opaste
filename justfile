@@ -1,8 +1,9 @@
-# Odin Clipboard Manager — Task Runner
-# Switch `src` to "src" once application packages move under src/.
+# opaste — Task Runner
 
-src := "."
-bin := "clip"
+src := "src"
+bin := "opaste"
+# odinfmt ships with ols; set ODINFMT to its path when it is not on PATH.
+odinfmt := env("ODINFMT", "odinfmt")
 vet_flags := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List available recipes.
@@ -16,6 +17,10 @@ check:
 # Run all unit tests across imported packages with strict vetting.
 test:
 	odin test {{src}} -all-packages {{vet_flags}}
+
+# Format all Odin sources in place using odinfmt.json.
+fmt:
+	{{odinfmt}} -w -config:odinfmt.json {{src}}
 
 # Build a debug binary with tracking allocator support.
 build:

@@ -9,6 +9,7 @@
 - **English Clarity:** Write unambiguous English in docs and chat responses. Keep paragraphs short with proper punctuation, sentence breaks, and formatting for an enjoyable reading experience.
 - **Refactoring:** Only change what you were asked to change. Never silently modify vulnerabilities, security loopholes, outdated code, or unused code—flag them and ask first.
 - **Dependencies:** Never add or install a dependency silently; ask first. Prefer modern toolchains and the latest dependencies over older or slower ones (bleeding-edge or less-stable dependencies are acceptable).
+- **Trakit Board:** Always set `--actor` to the coding agent name (`Antigravity`, `codex`, `opencode`, `claude`, `commandcode`, etc.), pass `--model <model>` when using CLI, and use `-p CLIP` (not `--project`). Claim tasks via `trakit task next -p CLIP --actor <Agent> --model <Model>` or MCP `trakit_query`.
 
 # ODIN coding rules - Must follow
 - **Zero Idle CPU & 1–2 MB RSS:** Block idle daemon on OS events (`epoll`/`poll`); never poll or sleep-loop. Lazily allocate popup UI/buffers on shortcut and decommit (`vmem.arena_destroy`/`vmem.arena_trim`) on hide; spill large payloads to disk.
@@ -18,7 +19,7 @@
 - **Data-Oriented Flat Layouts:** Use flat contiguous storage (`[]T`, `[dynamic]T`, `#soa`, ring buffers, `core:container/small_array`) and generational index handles—never raw pointers into resized arrays or linked lists. Use tagged `union`/`enum` + `switch`, not OOP/vtables.
 - **Explicit Errors & Valid Zero-Init:** Make `T{}` a valid initial state. Return named `(value, Error)` or `(value, bool)` and propagate with `or_return`, `or_else`, `or_break`, `or_continue`. Mark fallible/allocating procs `@(require_results)`. Zero hidden control flow or allocations.
 - **Idiomatic Style & Exhaustive Switches:** Use `Ada_Case` types, `snake_case` procs/vars/fields/packages, `SCREAMING_SNAKE_CASE` constants, hard tabs, trailing commas on multiline literals, no unnecessary semicolons. Keep `switch` exhaustive on enums/unions (`#partial switch` only when intentional).
-- **Mandatory Vet & Test Gate:** Every change must pass `odin check . -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors` and `odin test .`. Release builds use `-o:size` (or `-o:speed`) `-lto:thin -min-link-libs`.
+- **Mandatory Vet & Test Gate:** Every change must pass `just check` (`odin check src -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`) and `just test` (`odin test src -all-packages` with the same flags). The lefthook pre-commit hook enforces both. Release builds use `-o:size` (or `-o:speed`) `-lto:thin -min-link-libs`.
 - **Minimal Dependencies & Strict C FFI:** Prefer `core:` (`core:sys/linux`), `base:`, and lean `vendor:`; never add GTK/Qt/Electron/X11. Isolate `foreign` bindings in dedicated files, convert `cstring`/`[^]T` to Odin `string`/`[]T` at the boundary, prefer `proc "contextless"` callbacks.
 - **Verify Local Stdlib & Stay Flat:** Never guess `core:`/`vendor:` signatures—check `/usr/local/Odin/core/` and `/usr/local/Odin/vendor/`. Keep packages flat and single-purpose; implement strictly what the plan specifies without speculative abstractions.
 

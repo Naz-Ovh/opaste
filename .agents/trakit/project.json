@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "project": {
+    "id": "01a235a6-d2be-7481-b5cb-7138d9de3914",
+    "key": "CLIP",
+    "name": "opaste",
+    "description": "Ultra-lightweight Wayland-first Odin clipboard manager (0% idle CPU, 1-2 MB idle RSS)",
+    "git_remote": null,
+    "created_at": "2026-12-02T07:27:35.102871629Z",
+    "updated_at": "2026-12-02T07:32:25.308032809Z"
+  },
+  "actors": [
+    {
+      "id": "01a235a5-3dea-7089-b9c6-725a4fc80cc1",
+      "kind": "human",
+      "name": "bns",
+      "handle": "bns",
+      "model": null,
+      "is_admin": false,
+      "created_at": "2026-12-02T07:25:51.466447913Z",
+      "updated_at": "2026-12-02T08:08:09.515968491Z"
+    },
+    {
+      "id": "01a235cb-f82f-7487-bf6f-0ac9350900c6",
+      "kind": "human",
+      "name": "Antigravity",
+      "handle": "antigravity",
+      "model": null,
+      "is_admin": false,
+      "created_at": "2026-12-02T08:08:09.519156033Z",
+      "updated_at": "2026-12-02T08:08:09.519156033Z"
+    },
+    {
+      "id": "01a235cb-f82f-7487-bf6f-0aca0bf868a6",
+      "kind": "human",
+      "name": "codex",
+      "handle": "codex",
+      "model": null,
+      "is_admin": false,
+      "created_at": "2026-12-02T08:08:09.519302216Z",
+      "updated_at": "2026-12-02T08:08:09.519302216Z"
+    },
+    {
+      "id": "01a235cb-f82f-7487-bf6f-0acb51c3799d",
+      "kind": "human",
+      "name": "opencode",
+      "handle": "opencode",
+      "model": null,
+      "is_admin": false,
+      "created_at": "2026-12-02T08:08:09.51938707Z",
+      "updated_at": "2026-12-02T08:08:09.51938707Z"
+    },
+    {
+      "id": "01a235cb-f82f-7487-bf6f-0acc898ad849",
+      "kind": "human",
+      "name": "claude-code",
+      "handle": "claude-code",
+      "model": null,
+      "is_admin": false,
+      "created_at": "2026-12-02T08:08:09.519472605Z",
+      "updated_at": "2026-12-02T08:08:09.519472605Z"
+    }
+  ],
+  "members": [
+    {
+      "actor_id": "01a235a5-3dea-7089-b9c6-725a4fc80cc1",
+      "role": "owner",
+      "created_at": "2026-12-02T07:27:35.102871629Z"
+    },
+    {
+      "actor_id": "01a235cb-f82f-7487-bf6f-0ac9350900c6",
+      "role": "editor",
+      "created_at": "2026-12-02T08:08:09.519230121Z"
+    },
+    {
+      "actor_id": "01a235cb-f82f-7487-bf6f-0aca0bf868a6",
+      "role": "editor",
+      "created_at": "2026-12-02T08:08:09.519336413Z"
+    },
+    {
+      "actor_id": "01a235cb-f82f-7487-bf6f-0acb51c3799d",
+      "role": "editor",
+      "created_at": "2026-12-02T08:08:09.519418183Z"
+    },
+    {
+      "actor_id": "01a235cb-f82f-7487-bf6f-0acc898ad849",
+      "role": "editor",
+      "created_at": "2026-12-02T08:08:09.519516801Z"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "01a235a6-d2bf-7245-b2c9-9a3dccedbc41",
+      "name": "backlog",
+      "category": "not_started",
+      "color": "slate",
+      "position": 0,
+      "wip_limit": null,
+      "archived": false,
+      "created_at": "2026-12-02T07:27:35.102871629Z",
+      "updated_at": "2026-12-02T07:27:35.102871629Z"
+    },
+    {
+      "id": "01a235a6-d2bf-7245-b2c9-9a3eb22ca49a",
+      "name": "todo",
+      "category": "not_started",
+      "color": "blue",
+      "position": 1,
+      "wip_limit": null,
+      "archived": false,
+      "created_at": "2026-12-02T07:27:35.102871629Z",
+      "updated_at": "2026-12-02T07:27:35.102871629Z"
+    },
+    {
+      "id": "01a235a6-d2bf-7245-b2c9-9a3fc1dfcd68",
+      "name": "doing",
+      "category": "active",
+      "color": "amber",
+      "position": 2,
+      "wip_limit": 3,
+      "archived": false,
+      "created_at": "2026-12-02T07:27:35.102871629Z",
+      "updated_at": "2026-12-02T07:27:35.102871629Z"
+    },
+    {
+      "id": "01a235a6-d2bf-7245-b2c9-9a4007a58a45",
+      "name": "review",
+      "category": "active",
+      "color": "purple",
+      "position": 3,
+      "wip_limit": null,
+      "archived": false,
+      "created_at": "2026-12-02T07:27:35.102871629Z",
+      "updated_at": "2026-12-02T07:27:35.102871629Z"
+    },
+    {
+      "id": "01a235a6-d2bf-7245-b2c9-9a413fca5ab7",
+      "name": "done",
+      "category": "done",
+      "color": "green",
+      "position": 4,
+      "wip_limit": null,
+      "archived": false,
+      "created_at": "2026-12-02T07:27:35.102871629Z",
+      "updated_at": "2026-12-02T07:27:35.102871629Z"
+    }
+  ],
+  "phases": [
+    {
+      "id": "01a235a6-d2c0-77e2-a9ae-5fa82e001ab8",
+      "ordinal": 1,
+      "name": "Phase 1: Core Store",
+      "goal": "OS-agnostic history store, handle_map + #soa metadata, xxhash dedup, fuzzy filter, disk spill, atomic persistence, zero-leak tests",
+      "status": "active",
+      "start_on": null,
+      "due_on": null,
+      "position": 0,
+      "created_at": "2026-12-02T07:27:35.104730148Z",
+      "updated_at": "2026-12-02T07:27:35.104730148Z",
+      "file": "phase-1.jsonl"
+    },
+    {
+      "id": "01a235a6-d2c0-77e2-a9ae-5faa02f9bb72",
+      "ordinal": 2,
+      "name": "Phase 2: IPC & Idle Daemon",
+      "goal": "epoll_wait daemon + clip toggle Unix socket CLI proving 0% idle CPU and <2 MB idle RSS",
+      "status": "planned",
+      "start_on": null,
+      "due_on": null,
+      "position": 1,
+      "created_at": "2026-12-02T07:27:35.104901949Z",
+      "updated_at": "2026-12-02T07:27:35.104901949Z",
+      "file": "phase-2.jsonl"
+    },
+    {
+      "id": "01a235a6-d2c1-77fa-b650-eef697213948",
+      "ordinal": 3,
+      "name": "Phase 3: Wayland Capture",
+      "goal": "Wayland-only Linux clipboard backend (ext-data-control-v1 / zwlr-data-control-v1 + optional GNOME Shell bridge)",
+      "status": "planned",
+      "start_on": null,
+      "due_on": null,
+      "position": 2,
+      "created_at": "2026-12-02T07:27:35.105045474Z",
+      "updated_at": "2026-12-02T07:27:35.105045474Z",
+      "file": "phase-3.jsonl"
+    },
+    {
+      "id": "01a235a6-d2c1-77fa-b650-eef894ea7008",
+      "ordinal": 4,
+      "name": "Phase 4: Lazy Centered Popup",
+      "goal": "Lazy wl_shm software renderer, stb/truetype text, xkbcommon input, centered overlay, verified post-hide RSS decommit",
+      "status": "planned",
+      "start_on": null,
+      "due_on": null,
+      "position": 3,
+      "created_at": "2026-12-02T07:27:35.105187235Z",
+      "updated_at": "2026-12-02T07:27:35.105187235Z",
+      "file": "phase-4.jsonl"
+    }
+  ],
+  "assets": []
+}
