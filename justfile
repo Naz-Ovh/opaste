@@ -10,13 +10,22 @@ vet_flags := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil
 default:
 	@just --list
 
-# Run the mandatory strict Odin compiler vet gate.
+# Run the strict vet gate on the main package and every package below it.
 check:
+	#!/usr/bin/env bash
+	set -euo pipefail
 	odin check {{src}} {{vet_flags}}
+	for pkg in $(find {{src}} -mindepth 2 -name '*.odin' -printf '%h\n' | sort -u); do
+		odin check "$pkg" -no-entry-point {{vet_flags}}
+	done
 
-# Run all unit tests across imported packages with strict vetting.
+# Run every package's @(test) procedures; a leak or bad free fails the test.
 test:
-	odin test {{src}} -all-packages {{vet_flags}}
+	#!/usr/bin/env bash
+	set -euo pipefail
+	for pkg in $(find {{src}} -name '*_test.odin' -printf '%h\n' | sort -u); do
+		odin test "$pkg" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true {{vet_flags}}
+	done
 
 # Format all Odin sources in place using odinfmt.json.
 fmt:

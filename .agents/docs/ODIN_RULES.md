@@ -78,9 +78,9 @@ Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`). Patterns distilled from 
 ## 8. Mandatory Strict Vetting & Lean Build Gate
 - Every code change must pass strict compiler vetting with zero warnings:
   ```bash
-  just check   # odin check src -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+  just check   # odin check src, then each package below it with -no-entry-point, using -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
   ```
-- Cover core logic with focused `@(test)` procedures passing `just test` (`odin test src -all-packages` with the same flags).
+- Cover core logic with focused `@(test)` procedures passing `just test` (`odin test` per package with the same flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, so leaks fail tests).
 - Build release binaries with `-o:size` (or `-o:speed`), `-lto:thin`, and `-min-link-libs` to minimize binary size and resident memory.
 
 ## 9. Minimal Dependencies & Strict C FFI Boundaries

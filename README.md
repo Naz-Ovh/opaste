@@ -4,7 +4,7 @@ An ultra-lightweight, Wayland-first clipboard manager written in Odin.
 
 A background daemon records your clipboard history. A global shortcut opens a centered, keyboard-driven popup where you can search, pin, delete, and paste entries.
 
-> **Status:** pre-alpha. The CLI skeleton exists; the clipboard store (roadmap Phase 1) is next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-phased-roadmap).
+> **Status:** pre-alpha. The CLI skeleton and the clipboard store (roadmap Phase 1) exist; the IPC daemon (Phase 2) is next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#8-phased-roadmap).
 
 ## Goals
 
@@ -38,8 +38,8 @@ just run toggle    # build a debug binary and run a subcommand
 
 | Command | What it does |
 | :--- | :--- |
-| `just check` | Type-check `src/` with every vet flag and warnings as errors. |
-| `just test` | Run all `@(test)` procedures with the same flags. |
+| `just check` | Type-check `src/` and every package below it with every vet flag and warnings as errors. |
+| `just test` | Run every package's `@(test)` procedures with the same flags; a leak or bad free fails the test. |
 | `just fmt` | Format `src/` in place using `odinfmt.json`. |
 | `just build` | Debug build to `build/opaste`, with leak tracking enabled. |
 | `just run <args>` | Debug build, then run it. |

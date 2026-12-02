@@ -99,7 +99,8 @@ src/
 ├── store/
 │   ├── store.odin          # History ring, handle_map, #soa metadata, xxhash dedup
 │   ├── filter.odin         # Subsequence / fuzzy search over metadata
-│   └── persist.odin        # Crash-safe atomic index load/save & blob spill
+│   ├── spill.odin          # Streams payloads over 8 KB to blob files; lazy load
+│   └── persist.odin        # Crash-safe atomic index load/save
 ├── platform/
 │   ├── platform.odin       # OS-agnostic Clipboard_Event union & Backend interface
 │   ├── platform_linux.odin # epoll loop + Wayland data-control / GNOME bridge
