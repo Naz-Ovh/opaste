@@ -283,6 +283,29 @@ when ODIN_OS == .Linux {
 }
 
 when ODIN_OS == .Linux {
+	// Checks shell quoting and % escaping in the GNOME shortcut command.
+	@(test)
+	test_shortcut_command :: proc(t: ^testing.T) {
+		cases := [5]struct {
+			exe, expected: string,
+		} {
+			{"/usr/bin/opaste", "/usr/bin/opaste toggle"},
+			{"/home/My Name/bin/opaste", "'/home/My Name/bin/opaste' toggle"},
+			{"/a/it's/opaste", `'/a/it'\''s/opaste' toggle`},
+			{"/100%/opaste", "/100%%/opaste toggle"},
+			{"/a $x/opaste", "'/a $x/opaste' toggle"},
+		}
+		for c in cases {
+			command, err := shortcut_command(c.exe, context.allocator)
+			if testing.expect(t, err == nil) {
+				defer delete(command)
+				testing.expect_value(t, command, c.expected)
+			}
+		}
+	}
+}
+
+when ODIN_OS == .Linux {
 	// Checks the generated login autostart entry.
 	@(test)
 	test_autostart_entry :: proc(t: ^testing.T) {

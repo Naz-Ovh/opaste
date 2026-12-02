@@ -1,5 +1,6 @@
 package app
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -10,6 +11,54 @@ CUSTOM_KEYBINDING_SCHEMA :: "org.gnome.settings-daemon.plugins.media-keys.custom
 SHELL_KEYBINDINGS_SCHEMA :: "org.gnome.shell.keybindings"
 MESSAGE_TRAY_KEY :: "toggle-message-tray"
 SHORTCUT_BINDING :: "<Super>v"
+
+// Reports whether a path needs no shell quoting; % is handled separately as %%.
+@(private = "file")
+shell_safe :: proc(path: string) -> bool {
+	for i in 0 ..< len(path) {
+		switch path[i] {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '/', '.', '_', '-', '+', '=', ':', ',', '@', '%':
+		case:
+			return false
+		}
+	}
+	return true
+}
+
+// Builds the shortcut command for GLib's launcher: shell-quotes the path when needed and writes % as %%.
+@(require_results)
+shortcut_command :: proc(
+	exe: string,
+	allocator := context.allocator,
+) -> (
+	command: string,
+	err: runtime.Allocator_Error,
+) {
+	b := strings.builder_make(allocator) or_return
+	defer if err != nil {
+		strings.builder_destroy(&b)
+	}
+	quoted := !shell_safe(exe)
+	if quoted {
+		strings.write_byte(&b, '\'') or_return
+	}
+	for i in 0 ..< len(exe) {
+		c := exe[i]
+		switch c {
+		case '\'':
+			strings.write_string(&b, `'\''`) or_return
+		case '%':
+			strings.write_string(&b, "%%") or_return
+		case:
+			strings.write_byte(&b, c) or_return
+		}
+	}
+	if quoted {
+		strings.write_byte(&b, '\'') or_return
+	}
+	strings.write_string(&b, " toggle") or_return
+	return strings.to_string(b), nil
+}
 
 // Installs the GNOME custom shortcut and releases its default binding when needed.
 @(require_results)
@@ -27,7 +76,11 @@ gnome_shortcut_setup :: proc() -> (message: string, ok: bool) {
 	if err != nil {
 		return fmt.tprintf("%v", err), false
 	}
-	command, alloc_err := gvariant_string(fmt.tprintf("%s toggle", exe), context.temp_allocator)
+	line, line_err := shortcut_command(exe, context.temp_allocator)
+	if line_err != nil {
+		return fmt.tprintf("%v", line_err), false
+	}
+	command, alloc_err := gvariant_string(line, context.temp_allocator)
 	if alloc_err != nil {
 		return fmt.tprintf("%v", alloc_err), false
 	}
