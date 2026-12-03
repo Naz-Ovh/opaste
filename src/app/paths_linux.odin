@@ -66,12 +66,12 @@ gnome_extension_dir :: proc(allocator := context.allocator) -> (dir: string, ok:
 
 // Resolves the app icon path in the user's hicolor icon theme.
 @(require_results)
-app_icon_path :: proc(allocator := context.allocator) -> (path: string, ok: bool) {
+app_icon_path :: proc(allocator := context.allocator, name := "opaste.svg") -> (path: string, ok: bool) {
 	base, found := base_dir("XDG_DATA_HOME", "/.local/share", context.temp_allocator)
 	if !found {
 		return "", false
 	}
-	result, err := strings.concatenate({base, "/icons/hicolor/scalable/apps/opaste.svg"}, allocator)
+	result, err := strings.concatenate({base, "/icons/hicolor/scalable/apps/", name}, allocator)
 	return result, err == nil
 }
 

@@ -4,9 +4,9 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
-GNOME_METADATA :: #load("../../gnome/metadata.json", string)
-GNOME_EXTENSION :: #load("../../gnome/extension.js", string)
-// The one-color panel icon; the "-symbolic.svg" name lets GNOME recolor it to the theme.
+GNOME_METADATA :: #load("../../build/gnome-extension/metadata.json", string)
+GNOME_EXTENSION :: #load("../../build/gnome-extension/extension.js", string)
+// The panel icon uses the user's icon theme so GNOME can recolor it.
 GNOME_PANEL_ICON :: #load("../../design/logo/opaste-symbolic.svg", string)
 GNOME_PANEL_ICON_FILE :: "opaste-symbolic.svg"
 
@@ -20,8 +20,8 @@ Gnome_Setup_Result :: enum {
 // Installs the embedded extension files, rewriting only those that differ.
 @(require_results)
 install_extension_files :: proc(ext_dir: string) -> (result: Gnome_Setup_Result, err: Error) {
-	names := [3]string{"metadata.json", "extension.js", GNOME_PANEL_ICON_FILE}
-	contents := [3]string{GNOME_METADATA, GNOME_EXTENSION, GNOME_PANEL_ICON}
+	names := [2]string{"metadata.json", "extension.js"}
+	contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
 	for name, i in names {
 		path, e := os.join_path({ext_dir, name}, context.temp_allocator)
 		if e != nil {
@@ -40,6 +40,11 @@ install_extension_files :: proc(ext_dir: string) -> (result: Gnome_Setup_Result,
 		} else if result != .Installed {
 			result = .Updated
 		}
+	}
+	// Older versions installed the panel icon beside extension.js.
+	legacy_icon := os.join_path({ext_dir, GNOME_PANEL_ICON_FILE}, context.temp_allocator) or_return
+	if remove_err := os.remove(legacy_icon); remove_err != nil && remove_err != .Not_Exist {
+		return result, remove_err
 	}
 	return result, nil
 }
@@ -105,12 +110,14 @@ gnome_setup :: proc() -> (result: Gnome_Setup_Result, err: Error) {
 	if !ok {
 		return result, Daemon_Error.No_Data_Dir
 	}
-	result = install_extension_files(dir) or_return
 	icon, icon_ok := app_icon_path(context.temp_allocator)
+	panel_icon, panel_icon_ok := app_icon_path(context.temp_allocator, name = GNOME_PANEL_ICON_FILE)
 	entry, entry_ok := desktop_entry_path(context.temp_allocator)
-	if !icon_ok || !entry_ok {
+	if !icon_ok || !panel_icon_ok || !entry_ok {
 		return result, Daemon_Error.No_Data_Dir
 	}
+	_ = write_file_if_changed(panel_icon, GNOME_PANEL_ICON) or_return
+	result = install_extension_files(dir) or_return
 	if desktop_err := install_desktop_files(icon, entry); desktop_err != nil {
 		return result, desktop_err
 	}
@@ -182,11 +189,15 @@ gnome_remove :: proc() -> Error {
 		return err
 	}
 	icon, icon_ok := app_icon_path(context.temp_allocator)
+	panel_icon, panel_icon_ok := app_icon_path(context.temp_allocator, name = GNOME_PANEL_ICON_FILE)
 	entry, entry_ok := desktop_entry_path(context.temp_allocator)
-	if !icon_ok || !entry_ok {
+	if !icon_ok || !panel_icon_ok || !entry_ok {
 		return Daemon_Error.No_Data_Dir
 	}
 	if err := remove_desktop_files(icon, entry); err != nil {
+		return err
+	}
+	if err := os.remove(panel_icon); err != nil && err != .Not_Exist {
 		return err
 	}
 	_, _ = gnome_extensions_tool("disable")

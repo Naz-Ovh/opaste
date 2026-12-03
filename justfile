@@ -12,8 +12,19 @@ vet_flags := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil
 default:
 	@just --list
 
+# Build the GNOME Shell module that Odin embeds in the executable.
+gnome-extension:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	if [[ ! -x gnome/node_modules/.bin/rolldown || ! -x gnome/node_modules/.bin/tsc ]] ||
+	   ! cmp -s gnome/package-lock.json gnome/node_modules/.opaste-package-lock; then
+		npm --prefix gnome ci --ignore-scripts --no-audit --no-fund
+		cp gnome/package-lock.json gnome/node_modules/.opaste-package-lock
+	fi
+	npm --prefix gnome run build
+
 # Run the strict vet gate on the main package and every package below it.
-check:
+check: gnome-extension
 	#!/usr/bin/env bash
 	set -euo pipefail
 	odin check {{src}} {{vet_flags}}
@@ -22,7 +33,7 @@ check:
 	done
 
 # Run every package's @(test) procedures; a leak or bad free fails the test.
-test:
+test: gnome-extension
 	#!/usr/bin/env bash
 	set -euo pipefail
 	for pkg in $(find {{src}} -name '*_test.odin' -printf '%h\n' | sort -u); do
@@ -34,12 +45,12 @@ fmt:
 	{{odinfmt}} -w -config:odinfmt.json {{src}}
 
 # Build a debug binary with tracking allocator support.
-build:
+build: gnome-extension
 	mkdir -p build
 	odin build {{src}} -out:build/{{bin}} -debug {{vet_flags}}
 
 # Build a minimal-footprint release binary.
-release:
+release: gnome-extension
 	mkdir -p build
 	odin build {{src}} -out:build/{{bin}} -o:size -lto:thin -min-link-libs {{vet_flags}}
 	{{patchelf}} --remove-needed libm.so.6 build/{{bin}}

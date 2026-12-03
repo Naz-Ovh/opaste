@@ -153,11 +153,22 @@ when ODIN_OS == .Linux {
 		}
 		defer delete(script)
 		testing.expect(t, write_file_atomic(script, "// an older build") == nil)
+		legacy_icon, legacy_err := os.join_path({ext, GNOME_PANEL_ICON_FILE}, context.allocator)
+		if !testing.expect(t, legacy_err == nil) {
+			return
+		}
+		defer delete(legacy_icon)
+		testing.expect(t, write_file_atomic(legacy_icon, GNOME_PANEL_ICON) == nil)
 		updated, updated_err := install_extension_files(ext)
 		testing.expect(t, updated_err == nil)
 		testing.expect_value(t, updated, Gnome_Setup_Result.Updated)
-		contents := [3]string{GNOME_METADATA, GNOME_EXTENSION, GNOME_PANEL_ICON}
-		for name, i in ([3]string{"metadata.json", "extension.js", GNOME_PANEL_ICON_FILE}) {
+		files, list_err := os.read_all_directory_by_path(ext, context.allocator)
+		if testing.expect(t, list_err == nil) {
+			defer os.file_info_slice_delete(files, context.allocator)
+			testing.expect_value(t, len(files), 2)
+		}
+		contents := [2]string{GNOME_METADATA, GNOME_EXTENSION}
+		for name, i in ([2]string{"metadata.json", "extension.js"}) {
 			path, e := os.join_path({ext, name}, context.allocator)
 			if !testing.expect(t, e == nil) {
 				return

@@ -1,7 +1,7 @@
 {
   "uuid": "opaste@opaste",
   "name": "Opaste Bridge",
-  "description": "Sends clipboard changes to the opaste daemon. Nothing else.",
+  "description": "Sends clipboard changes to the opaste daemon and adjusts popup motion.",
   "shell-version": [
     "46",
     "47",

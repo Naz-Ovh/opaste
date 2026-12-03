@@ -66,6 +66,7 @@ See the [popup guide](docs/feature/popup.md) and [GNOME capture](docs/feature/gn
 | :--- | :--- | :--- |
 | [Odin](https://odin-lang.org) `dev-2026-12+` | Compiler | Expected at `/usr/local/Odin`. |
 | [just](https://github.com/casey/just) | Task runner | All build and check commands. |
+| [Node.js](https://nodejs.org/) and npm | Build the GNOME extension with Rolldown | Node.js 22.12+ or 20.19+ on the 20.x line. |
 | [lefthook](https://github.com/evilmartians/lefthook) | Git hooks | `go install github.com/evilmartians/lefthook/v2@latest` |
 | [Trakit](https://trakit.naz.ovh) | Task board | The pre-commit hook snapshots the board. |
 | `lld` | Release linker | Needed only by `just release` (`-lto:thin`). |
@@ -89,6 +90,7 @@ just run toggle    # build a debug binary and run a subcommand
 | `just check` | Type-check `src/` and every package below it with every vet flag and warnings as errors. |
 | `just test` | Run every package's `@(test)` procedures with the same flags; a leak or bad free fails the test. |
 | `just fmt` | Format `src/` in place using `odinfmt.json`. |
+| `just gnome-extension` | Type-check the GNOME extension and bundle it into `build/gnome-extension/`. |
 | `just build` | Debug build to `build/opaste`, with leak tracking enabled. |
 | `just run <args>` | Debug build, then run it. |
 | `just release` | Size-optimized release build (`-o:size -lto:thin`), with `libm` removed from its library list. |
@@ -97,6 +99,8 @@ just run toggle    # build a debug binary and run a subcommand
 | `just clean` | Delete `build/`. |
 
 If `odinfmt` is not on your `PATH`, point `just` at it: `ODINFMT=/path/to/odinfmt just fmt`. The same works for `PATCHELF`.
+
+Edit `gnome/extension.ts` for GNOME changes. The Odin build embeds the minified `extension.js` and `metadata.json` from `build/gnome-extension/`. You can also pack that directory with `gnome-extensions pack build/gnome-extension`.
 
 ### Pre-commit hook
 
