@@ -4,7 +4,7 @@ src := "src"
 bin := "opaste"
 # odinfmt ships with ols; set ODINFMT to its path when it is not on PATH.
 odinfmt := env("ODINFMT", "odinfmt")
-# patchelf drops libm, which the Odin linker always adds but opaste never calls.
+# patchelf drops libm, which the Odin linker always adds; set PATCHELF when it is not on PATH.
 patchelf := env("PATCHELF", "patchelf")
 vet_flags := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
@@ -53,7 +53,17 @@ build: gnome-extension
 release: gnome-extension
 	mkdir -p build
 	odin build {{src}} -out:build/{{bin}} -o:size -lto:thin -min-link-libs {{vet_flags}}
-	{{patchelf}} --remove-needed libm.so.6 build/{{bin}}
+	{{just_executable()}} unlink-libm build/{{bin}}
+
+# Remove libm from a binary's library list; refuse when the binary calls libm.
+unlink-libm path:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	if readelf --version-info --wide "{{path}}" | grep -q 'File: libm\.so'; then
+		echo "error: {{path}} calls libm functions; remove those calls or keep libm linked" >&2
+		exit 1
+	fi
+	{{patchelf}} --remove-needed libm.so.6 "{{path}}"
 
 # Build and run the debug binary.
 run *args: build

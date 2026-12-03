@@ -7,6 +7,8 @@ import "../store"
 import "base:runtime"
 import "core:bytes"
 import "core:fmt"
+import "core:mem"
+import vmem "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -14,6 +16,9 @@ import "core:time"
 
 // Maximum number of events returned per wakeup.
 MAX_EVENTS :: 8
+
+// Size of the daemon's resident scratch block; it bounds idle temp memory.
+SCRATCH_BLOCK_SIZE :: 64 * mem.Kilobyte
 
 // Configuration for daemon startup.
 Daemon_Config :: struct {
@@ -385,6 +390,11 @@ daemon_step :: proc(d: ^Daemon) -> Error {
 // Runs the daemon until a quit command or signal arrives.
 @(require_results)
 run_daemon :: proc(cfg: Daemon_Config) -> Error {
+	// Larger requests get their own block, which free_all unmaps after the wakeup.
+	scratch: vmem.Arena
+	vmem.arena_init_growing(&scratch, SCRATCH_BLOCK_SIZE) or_return
+	defer vmem.arena_destroy(&scratch)
+	context.temp_allocator = vmem.arena_allocator(&scratch)
 	d: Daemon
 	daemon_open(&d, cfg) or_return
 	defer daemon_close(&d)

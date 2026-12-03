@@ -1,6 +1,17 @@
 package render
 
-import "core:math"
+// Gear teeth from radius 7.5 to 10 around (12, 12), every 45 degrees, on the 24-unit grid.
+@(private = "file", rodata)
+gear_teeth := [8][2][2]f32 {
+	{{19.5, 12}, {22, 12}},
+	{{17.303301, 17.303301}, {19.071068, 19.071068}},
+	{{12, 19.5}, {12, 22}},
+	{{6.696699, 17.303301}, {4.928932, 19.071068}},
+	{{4.5, 12}, {2, 12}},
+	{{6.696699, 6.696699}, {4.928932, 4.928932}},
+	{{12, 4.5}, {12, 2}},
+	{{17.303301, 6.696699}, {19.071068, 4.928932}},
+}
 
 // Icons drawn from strokes on a 24-unit design grid.
 Icon :: enum u8 {
@@ -33,18 +44,9 @@ draw_icon :: proc(c: ^Canvas, icon: Icon, x, y, size: i32, color: Color) {
 		width := max(f32(1.8) * k, 1)
 		stroke_circle(c, ox + 12 * k, oy + 12 * k, 3 * k, width, color)
 		stroke_circle(c, ox + 12 * k, oy + 12 * k, 7.5 * k, width, color)
-		for i in 0 ..< 8 {
-			angle := math.to_radians(f32(i) * 45)
-			dx, dy := math.cos(angle), math.sin(angle)
-			stroke_line(
-				c,
-				ox + (12 + 7.5 * dx) * k,
-				oy + (12 + 7.5 * dy) * k,
-				ox + (12 + 10 * dx) * k,
-				oy + (12 + 10 * dy) * k,
-				width,
-				color,
-			)
+		for tooth in gear_teeth {
+			a, b := tooth[0], tooth[1]
+			stroke_line(c, ox + a.x * k, oy + a.y * k, ox + b.x * k, oy + b.y * k, width, color)
 		}
 	case .Back:
 		width := max(f32(2) * k, 1)

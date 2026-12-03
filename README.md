@@ -71,7 +71,7 @@ See the [popup guide](docs/feature/popup.md) and [GNOME capture](docs/feature/gn
 | [Trakit](https://trakit.naz.ovh) | Task board | The pre-commit hook snapshots the board. |
 | `lld` | Release linker | Needed only by `just release` (`-lto:thin`). |
 | `odinfmt` | Formatter | Ships with [ols](https://github.com/DanielGavin/ols). |
-| `patchelf` | Release post-link step | `just release` removes `libm.so.6`, which the Odin linker always adds and opaste never calls. Distro package `patchelf`. |
+| `patchelf` | Release post-link step | `just release` removes `libm.so.6`, which the Odin linker always adds. It stops instead if opaste calls libm. Distro package `patchelf`. |
 
 ### Getting started
 
@@ -98,7 +98,7 @@ just run toggle    # build a debug binary and run a subcommand
 | `just install` | Release build, then copy it to `~/.local/bin/opaste`. |
 | `just clean` | Delete `build/`. |
 
-If `odinfmt` is not on your `PATH`, point `just` at it: `ODINFMT=/path/to/odinfmt just fmt`. The same works for `PATCHELF`.
+If `odinfmt` is outside your `PATH`, run `ODINFMT=/path/to/odinfmt just fmt`. Set `PATCHELF` the same way for `just release`.
 
 Edit `gnome/extension.ts` for GNOME changes. The Odin build embeds the minified `extension.js` and `metadata.json` from `build/gnome-extension/`. You can also pack that directory with `gnome-extensions pack build/gnome-extension`.
 
