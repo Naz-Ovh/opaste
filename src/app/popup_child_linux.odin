@@ -13,6 +13,7 @@ import "core:sys/linux"
 Popup_Child :: struct {
 	app:      App,
 	view:     Popup_View,
+	worker:   Popup_Worker,
 	epoll_fd: linux.Fd,
 	channel:  linux.Fd,
 	input:    Popup_Channel,
@@ -107,7 +108,7 @@ popup_receive :: proc(fd: linux.Fd, input: ^Popup_Channel) -> (ipc.Header, []byt
 
 // Reopens the history index for the popup.
 @(require_results)
-popup_child_load :: proc(c: ^Popup_Child, dir: string) -> bool {
+popup_child_load :: proc(c: ^Popup_Child, dir: string, settings: ^config.Settings = nil) -> bool {
 	blobs, alloc_err := strings.concatenate({dir, "/blobs"}, context.temp_allocator)
 	if alloc_err != nil {
 		return false
@@ -119,6 +120,9 @@ popup_child_load :: proc(c: ^Popup_Child, dir: string) -> bool {
 		return false
 	}
 	s := load_popup_settings()
+	if settings != nil {
+		settings^ = s
+	}
 	err = store.set_max_items(&c.app.store, config.history_limit(s))
 	if err != nil {
 		fmt.eprintfln("opaste: popup: %v", err)
@@ -155,9 +159,6 @@ popup_main :: proc() -> Error {
 	c.app.index_path = strings.concatenate({dir, "/index.bin"}, context.allocator) or_return
 	defer delete(c.app.index_path)
 	defer store.destroy(&c.app.store)
-	if !popup_child_load(&c, dir) {
-		return Daemon_Error.Store_Failed
-	}
 	token, _ := os.lookup_env("XDG_ACTIVATION_TOKEN", context.temp_allocator)
 	c.app.activation_token_len = min(len(token), len(c.app.activation_token))
 	copy(c.app.activation_token[:], transmute([]byte)token)
@@ -168,8 +169,9 @@ popup_main :: proc() -> Error {
 		data = {fd = c.channel},
 	}
 	linux.epoll_ctl(c.epoll_fd, .ADD, c.channel, &ev) or_return
+	defer popup_worker_destroy(&c.worker)
 	defer popup_release_window(&c.view, &c)
-	show_err := popup_show(&c.view, &c)
+	show_err := popup_show(&c.view, &c, dir)
 	if show_err != nil {
 		if c.view.show_error != nil {
 			fmt.eprintfln("opaste: popup: %v", c.view.show_error)
@@ -179,7 +181,7 @@ popup_main :: proc() -> Error {
 		return show_err
 	}
 	for c.running {
-		events: [2]linux.EPoll_Event
+		events: [3]linux.EPoll_Event
 		n, wait_err := linux.epoll_wait(c.epoll_fd, raw_data(events[:]), len(events), -1)
 		if wait_err == .EINTR {
 			continue
@@ -190,6 +192,10 @@ popup_main :: proc() -> Error {
 		for i in 0 ..< n {
 			if events[i].data.fd == c.channel {
 				popup_child_drain_channel(&c, dir)
+			} else if events[i].data.fd == c.worker.fd {
+				if popup_worker_collect(&c) {
+					popup_draw(&c.view, &c)
+				}
 			} else if c.view.wait_registered && events[i].data.fd == c.view.registered_fd {
 				popup_dispatch(&c.view, &c)
 				if !c.view.shown && !gui.serving(&c.view.win) {
@@ -228,7 +234,6 @@ popup_child_drain_channel :: proc(c: ^Popup_Child, dir: string) {
 				if !popup_child_load(c, dir) {
 					c.running = false
 				} else {
-					c.view.thumbnails = nil
 					popup_refresh(&c.view, c)
 				}
 			}

@@ -3,77 +3,8 @@ package app
 import "../render"
 import "../store"
 import "core:fmt"
-import vmem "core:mem/virtual"
-import "core:os"
 import "core:strings"
 
-// Cached fitted pixels for one entry and box size.
-Thumbnail :: struct {
-	handle:                      store.Clip_Handle,
-	max_w, max_h, width, height: i32,
-	pixels:                      []u32,
-}
-
-// Loads and caches a fitted store or file thumbnail, including failures.
-@(private)
-popup_thumbnail :: proc(
-	v: ^Popup_View,
-	d: ^Popup_Child,
-	handle: store.Clip_Handle,
-	max_w, max_h: i32,
-	uri: string,
-) -> Thumbnail {
-	for thumb in v.thumbnails {
-		if thumb.handle == handle && thumb.max_w == max_w && thumb.max_h == max_h {
-			return thumb
-		}
-	}
-	thumb := Thumbnail {
-		handle = handle,
-		max_w  = max_w,
-		max_h  = max_h,
-	}
-	allocator := vmem.arena_allocator(&v.arena)
-	meta, _, ok := store.get(&d.app.store, handle)
-	if ok {
-		width, height: int
-		source: []u8
-		loaded := false
-		if uri != "" {
-			width, height, source, loaded = load_cached_thumbnail(uri, context.temp_allocator)
-		} else {
-			err: store.Error
-			width, height, source, err = store.load_thumb(
-				&d.app.store,
-				meta.hash,
-				context.temp_allocator,
-			)
-			loaded = err == nil
-		}
-		if loaded {
-			thumb.width, thumb.height = render.fit_size(i32(width), i32(height), max_w, max_h)
-			if thumb.width > 0 && thumb.height > 0 {
-				pixels, err := make([]u32, int(thumb.width) * int(thumb.height), allocator)
-				if err == nil {
-					thumb.pixels = pixels
-					render.scale_image(
-						pixels,
-						thumb.width,
-						thumb.height,
-						source,
-						i32(width),
-						i32(height),
-						4,
-					)
-				}
-			}
-		}
-	}
-	if _, err := append(&v.thumbnails, thumb); err != nil {
-		fmt.eprintfln("opaste: popup: %v", err)
-	}
-	return thumb
-}
 // Formats the age of an entry into the caller's buffer.
 @(private)
 popup_age :: proc(timestamp, now: i64, buf: []byte) -> string {
@@ -208,14 +139,7 @@ popup_draw_row :: proc(
 		)
 	case .Image:
 		thumb_r := Popup_Rect{x, center - ui_px(ui, 62) / 2, ui_px(ui, 100), ui_px(ui, 62)}
-		thumb := popup_thumbnail(
-			v,
-			d,
-			handle,
-			thumb_r.w - ui_px(ui, 2),
-			thumb_r.h - ui_px(ui, 2),
-			"",
-		)
+		thumb := popup_preview(d, {meta.hash, thumb_r.w - ui_px(ui, 2), thumb_r.h - ui_px(ui, 2)}, .Image)
 		ui_thumb_box(
 			ui,
 			thumb_r,
@@ -238,9 +162,15 @@ popup_draw_row :: proc(
 		if value == "" {
 			value = meta.preview
 		}
-		home, _ := os.lookup_env("HOME", context.temp_allocator)
-		entry, valid := describe_files(value, home, context.temp_allocator)
-		if !valid {
+		thumb_r := Popup_Rect{x, center - ui_px(ui, 62) / 2, ui_px(ui, 100), ui_px(ui, 62)}
+		key := Popup_Preview_Key{hash = meta.hash}
+		if kind == .Media {
+			key.max_w = thumb_r.w - ui_px(ui, 2)
+			key.max_h = thumb_r.h - ui_px(ui, 2)
+		}
+		preview := popup_preview(d, key, kind, value)
+		entry := preview.file
+		if !preview.file_valid {
 			_ = ui_text(ui, x, center, width, meta.preview, {size = 14, color = ui.pal.text})
 		} else {
 			if kind == .File {
@@ -267,15 +197,6 @@ popup_draw_row :: proc(
 				ui_icon(ui, icon, icon_r, 18, color)
 				x += side + ui_px(ui, 12)
 			} else {
-				thumb_r := Popup_Rect{x, center - ui_px(ui, 62) / 2, ui_px(ui, 100), ui_px(ui, 62)}
-				thumb := popup_thumbnail(
-					v,
-					d,
-					handle,
-					thumb_r.w - ui_px(ui, 2),
-					thumb_r.h - ui_px(ui, 2),
-					entry.uri,
-				)
 				fill, border, color := ui.pal.thumb, ui.pal.thumb_line, ui.pal.thumb_icon
 				icon := render.Icon.Image
 				if entry.kind ==
@@ -287,14 +208,14 @@ popup_draw_row :: proc(
 					thumb_r,
 					fill,
 					border,
-					thumb.pixels,
-					thumb.width,
-					thumb.height,
+					preview.pixels,
+					preview.width,
+					preview.height,
 					icon,
 					color,
 				)
 				if entry.kind == .Video &&
-				   len(thumb.pixels) > 0 {ui_icon(ui, .Play, thumb_r, 22, ui.pal.play)}
+				   len(preview.pixels) > 0 {ui_icon(ui, .Play, thumb_r, 22, ui.pal.play)}
 				x += thumb_r.w + ui_px(ui, 12)
 			}
 			width = max(0, right - x)

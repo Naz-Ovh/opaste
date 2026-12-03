@@ -8,7 +8,6 @@ import "../store"
 import "../text"
 import "core:fmt"
 import vmem "core:mem/virtual"
-import "core:strings"
 import "core:sys/linux"
 // Popup_Open_Error retains the original library error for reporting.
 Popup_Open_Error :: union #shared_nil {
@@ -31,7 +30,7 @@ Popup_View :: struct {
 	hits:                   [dynamic]Hit,
 	heights:                [dynamic]i32,
 	hover_delete:           int,
-	thumbnails:             [dynamic]Thumbnail,
+	previews:               [dynamic]Popup_Preview_Cache,
 }
 
 // Returns the selection MIME type for a history kind.
@@ -69,7 +68,7 @@ popup_text_error :: proc(v: ^Popup_View, err: text.Error) -> Error {
 
 // Opens the popup and registers its wait descriptor.
 @(require_results)
-popup_show :: proc(v: ^Popup_View, d: ^Popup_Child) -> (err: Error) {
+popup_show :: proc(v: ^Popup_View, d: ^Popup_Child, dir: string) -> (err: Error) {
 	defer if err != nil {
 		popup_child_hide(v, d)
 	}
@@ -78,31 +77,18 @@ popup_show :: proc(v: ^Popup_View, d: ^Popup_Child) -> (err: Error) {
 	v.show_error = nil
 	vmem.arena_init_growing(&v.arena) or_return
 	allocator := vmem.arena_allocator(&v.arena)
-	popup_gui_error(
-		v,
-		gui.open(&v.win, {"opaste", "opaste", POPUP_WIDTH, 480}, context.allocator),
-	) or_return
-	popup_text_error(v, text.load(&v.engine, allocator)) or_return
+	popup_worker_start(d, dir) or_return
+	gui_err := gui.open(&v.win, {"opaste", "opaste", POPUP_WIDTH, 480}, context.allocator)
+	popup_worker_wait_ready(&d.worker)
+	popup_gui_error(v, gui_err) or_return
+	if !d.worker.history_ok {
+		return Daemon_Error.Store_Failed
+	}
+	popup_text_error(v, d.worker.font_error) or_return
 	popup.open(&v.state, &d.app.store, allocator) or_return
 	v.hits = make([dynamic]Hit, allocator)
 	v.heights = make([dynamic]i32, allocator)
-	v.thumbnails = make([dynamic]Thumbnail, allocator)
-	v.settings = {}
-	if dir, ok := config_dir(context.temp_allocator); ok {
-		path, path_err := strings.concatenate({dir, "/config"}, context.temp_allocator)
-		if path_err == nil {
-			settings, load_err := config.load(path)
-			if load_err == nil {
-				v.settings = settings
-			} else {
-				fmt.eprintfln("opaste: popup: %v", load_err)
-			}
-		} else {
-			fmt.eprintfln("opaste: popup: %v", path_err)
-		}
-	} else {
-		fmt.eprintfln("opaste: popup: cannot locate configuration directory")
-	}
+	v.previews = make([dynamic]Popup_Preview_Cache, allocator)
 	v.pal = palette(v.settings.theme)
 	popup.set_settings(
 		&v.state,
@@ -142,12 +128,12 @@ popup_release_window :: proc(v: ^Popup_View, d: ^Popup_Child) {
 
 // Releases popup resources while preserving a live clipboard source.
 popup_child_hide :: proc(v: ^Popup_View, d: ^Popup_Child) {
+	gui.hide(&v.win)
 	popup.close(&v.state)
 	text.unload(&v.engine)
-	gui.hide(&v.win)
 	vmem.arena_destroy(&v.arena)
 	store.destroy(&d.app.store)
-	v.thumbnails = nil
+	v.previews = nil
 	v.hits = nil
 	v.heights = nil
 	if gui.wait_fd(&v.win) == -1 {
@@ -157,6 +143,7 @@ popup_child_hide :: proc(v: ^Popup_View, d: ^Popup_Child) {
 	v.shown = false
 	v.first_frame_sent = false
 	d.app.popup_visible = false
+	popup_worker_stop(&d.worker)
 	platform.release_memory()
 	if d.running {
 		if !popup_send_command(d.channel, .Popup_Hidden) {
