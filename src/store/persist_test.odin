@@ -2,6 +2,9 @@
 package store
 
 import "core:bytes"
+import "core:hash/xxhash"
+import "core:io"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -76,6 +79,56 @@ test_index_round_trip :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_index_upgrades_duplicate_legacy_text :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+
+	path, path_err := os.join_path({dir, "index.bin"}, context.allocator)
+	testing.expect(t, path_err == nil)
+	defer delete(path)
+	file, open_err := os.open(path, {.Write, .Create, .Trunc})
+	if !testing.expect(t, open_err == nil) {
+		return
+	}
+	writer := os.to_writer(file)
+	header := Index_Header{magic = INDEX_MAGIC, version = 1, count = 2}
+	_, header_err := io.write_full(writer, mem.ptr_to_bytes(&header))
+	testing.expect(t, header_err == nil)
+	entries := [2]string{"line 1\r\nline 2", "line 1\nline 2"}
+	for text, i in entries {
+		record := Index_Record {
+			hash      = u64le(xxhash.XXH3_64(transmute([]u8)text)),
+			timestamp = i64le(i + 1),
+			size      = u64le(len(text)),
+			data_len  = u32le(len(text)),
+			flags     = {.Pinned} if i == 1 else {},
+		}
+		_, record_err := io.write_full(writer, mem.ptr_to_bytes(&record))
+		_, text_err := io.write_full(writer, transmute([]u8)text)
+		testing.expect(t, record_err == nil && text_err == nil)
+	}
+	testing.expect(t, os.close(file) == nil)
+
+	migrated: bool
+	testing.expect(t, load_index(&s, path, &migrated) == nil && migrated)
+	if !testing.expect_value(t, count(&s), 1) {
+		return
+	}
+	meta, text, found := get(&s, ordered(&s)[0])
+	testing.expect(t, found && meta.pinned)
+	testing.expect_value(t, meta.timestamp, 2)
+	testing.expect_value(t, text, "line 1\r\nline 2")
+	testing.expect(t, save_index(&s, path) == nil)
+	testing.expect(t, load_index(&s, path, &migrated) == nil && !migrated)
+	_, push_err := push_text(&s, "line 1\nline 2", 3)
+	testing.expect(t, push_err == nil)
+	testing.expect_value(t, count(&s), 1)
+}
+
+@(test)
 test_index_missing_file :: proc(t: ^testing.T) {
 	dir := make_test_dir(t)
 	defer remove_test_dir(dir)
@@ -147,7 +200,7 @@ test_index_unknown_version :: proc(t: ^testing.T) {
 	raw, read_err := os.read_entire_file(path, context.allocator)
 	testing.expect(t, read_err == nil)
 	defer delete(raw)
-	raw[4] = 2
+	raw[4] = INDEX_VERSION + 1
 	testing.expect(t, os.write_entire_file(path, raw) == nil)
 
 	testing.expect(t, load_index(&s, path) == Store_Error.Unsupported_Version)

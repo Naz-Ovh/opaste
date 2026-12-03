@@ -160,11 +160,16 @@ daemon_open :: proc(d: ^Daemon, cfg: Daemon_Config) -> (err: Error) {
 	defer if err != nil {
 		delete(d.app.index_path)
 	}
-	load_err := store.load_index(&d.app.store, d.app.index_path)
+	migrated: bool
+	load_err := store.load_index(&d.app.store, d.app.index_path, &migrated)
 	if load_err != nil {
 		os_err, ok := load_err.(os.Error)
 		if !ok || os_err != .Not_Exist {
 			fmt.eprintfln("opaste: history index unreadable, starting empty: %v", load_err)
+		}
+	} else if migrated {
+		if save_err := store.save_index(&d.app.store, d.app.index_path); save_err != nil {
+			fmt.eprintfln("opaste: could not save migrated history: %v", save_err)
 		}
 	}
 	d.app.history = true

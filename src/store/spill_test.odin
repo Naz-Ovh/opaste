@@ -4,6 +4,7 @@ package store
 import "core:bytes"
 import "core:fmt"
 import "core:hash/xxhash"
+import "core:image/png"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -103,6 +104,63 @@ test_push_reader_dedups_blob :: proc(t: ^testing.T) {
 	testing.expect(t, dir_err == nil)
 	defer os.file_info_slice_delete(infos, context.allocator)
 	testing.expect_value(t, len(infos), 1)
+}
+
+@(test)
+test_png_dedup_preserves_original_payload :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+
+	rgb := make([dynamic]u8, 3)
+	defer delete(rgb)
+	rgba := make([dynamic]u8, 4)
+	defer delete(rgba)
+	copy(rgb[:], []u8{120, 40, 20})
+	copy(rgba[:], []u8{120, 40, 20, 255})
+	image := png.Image{width = 1, height = 1, channels = 3, depth = 8, pixels = rgb}
+	original, alternative: [dynamic]u8
+	defer delete(original)
+	defer delete(alternative)
+	testing.expect(t, png.save_to_buffer(&original, &image) == nil)
+	image.channels, image.pixels = 4, rgba
+	testing.expect(t, png.save_to_buffer(&alternative, &image) == nil)
+	testing.expect(t, !bytes.equal(original[:], alternative[:]))
+
+	reader: bytes.Reader
+	h, first_err := push_reader(&s, .Image, bytes.reader_init(&reader, original[:]), 1)
+	testing.expect(t, first_err == nil)
+	duplicate, second_err := push_reader(&s, .Image, bytes.reader_init(&reader, alternative[:]), 2)
+	testing.expect(t, second_err == nil)
+	testing.expect_value(t, duplicate, h)
+	testing.expect_value(t, count(&s), 1)
+	loaded, load_err := load_payload(&s, h)
+	defer delete(loaded)
+	testing.expect(t, load_err == nil && bytes.equal(loaded, original[:]))
+}
+
+@(test)
+test_text_identity_preserves_indentation_and_original_bytes :: proc(t: ^testing.T) {
+	dir := make_test_dir(t)
+	defer remove_test_dir(dir)
+	s: Store
+	testing.expect(t, init(&s, dir) == nil)
+	defer destroy(&s)
+
+	original := "one\r\n\ttwo\x00"
+	h, err := push_text(&s, original, 1)
+	testing.expect(t, err == nil)
+	same, same_err := push_text(&s, "one\n\ttwo", 2)
+	testing.expect(t, same_err == nil)
+	testing.expect_value(t, same, h)
+	_, different_err := push_text(&s, "one\ntwo", 3)
+	testing.expect(t, different_err == nil)
+	testing.expect_value(t, count(&s), 2)
+	_, text, ok := get(&s, h)
+	testing.expect(t, ok)
+	testing.expect_value(t, text, original)
 }
 
 @(test)

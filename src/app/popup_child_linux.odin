@@ -189,31 +189,7 @@ popup_main :: proc() -> Error {
 		}
 		for i in 0 ..< n {
 			if events[i].data.fd == c.channel {
-				for c.running {
-					header, _, ready, ok := popup_receive(c.channel, &c.input)
-					if !ok {
-						c.running = false
-						break
-					}
-					if !ready {
-						break
-					}
-					if header.kind == .Hide {
-						if c.view.shown {
-							popup_child_hide(&c.view, &c)
-						}
-						c.running = false
-					} else if header.kind == .Popup_Reload && c.view.shown {
-						if !popup_child_load(&c, dir) {
-							c.running = false
-						} else {
-							c.view.thumbnails = nil
-							popup_refresh(&c.view, &c)
-						}
-					} else {
-						c.running = false
-					}
-				}
+				popup_child_drain_channel(&c, dir)
 			} else if c.view.wait_registered && events[i].data.fd == c.view.registered_fd {
 				popup_dispatch(&c.view, &c)
 				if !c.view.shown && !gui.serving(&c.view.win) {
@@ -227,4 +203,37 @@ popup_main :: proc() -> Error {
 		popup_child_hide(&c.view, &c)
 	}
 	return nil
+}
+
+// Applies daemon messages while keeping a hidden clipboard owner alive.
+@(private)
+popup_child_drain_channel :: proc(c: ^Popup_Child, dir: string) {
+	for c.running {
+		header, _, ready, ok := popup_receive(c.channel, &c.input)
+		if !ok {
+			c.running = false
+			break
+		}
+		if !ready {
+			break
+		}
+		#partial switch header.kind {
+		case .Hide:
+			if c.view.shown {
+				popup_child_hide(&c.view, c)
+			}
+			c.running = false
+		case .Popup_Reload:
+			if c.view.shown {
+				if !popup_child_load(c, dir) {
+					c.running = false
+				} else {
+					c.view.thumbnails = nil
+					popup_refresh(&c.view, c)
+				}
+			}
+		case:
+			c.running = false
+		}
+	}
 }

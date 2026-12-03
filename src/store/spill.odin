@@ -83,6 +83,12 @@ push_reader :: proc(
 		touch(s, existing, timestamp)
 		return existing, nil
 	}
+	identity := file_identity(kind, on_disk, hash)
+	if existing, found := find_by_identity(s, kind, identity, hash); found {
+		_ = os.remove(on_disk)
+		touch(s, existing, timestamp)
+		return existing, nil
+	}
 	final_path := blob_path(s, hash, s.allocator) or_return
 	os.rename(on_disk, final_path) or_return
 	delete(on_disk, s.allocator)
@@ -94,6 +100,7 @@ push_reader :: proc(
 	) or_return
 	meta := Clip_Meta {
 		hash      = hash,
+		identity  = identity,
 		timestamp = timestamp,
 		size      = u64(total),
 		kind      = kind,

@@ -33,6 +33,7 @@ Clip_Kind :: enum u8 {
 // Hot per-entry data scanned by search; stored in `Store.meta` at index `handle.idx`.
 Clip_Meta :: struct {
 	hash:      u64,
+	identity:  u64,
 	timestamp: i64,
 	size:      u64,
 	kind:      Clip_Kind,
@@ -141,13 +142,15 @@ push_inline :: proc(s: ^Store, kind: Clip_Kind, text: string, timestamp: i64) ->
 		return {}, .Payload_Too_Large
 	}
 	hash := xxhash.XXH3_64(transmute([]u8)text)
-	if existing, found := find_by_hash(s, hash); found {
+	identity := payload_identity(kind, transmute([]u8)text, hash)
+	if existing, found := find_by_identity(s, kind, identity, hash); found {
 		touch(s, existing, timestamp)
 		return existing, nil
 	}
 	stored := strings.clone(text, vmem.arena_allocator(&s.arena)) or_return
 	meta := Clip_Meta {
 		hash      = hash,
+		identity  = identity,
 		timestamp = timestamp,
 		size      = u64(len(stored)),
 		kind      = kind,

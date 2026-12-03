@@ -93,6 +93,14 @@ handle_clipboard :: proc(a: ^App, ev: platform.Clipboard_Event, timestamp: i64) 
 		}
 		if event.mime == "text/uri-list" {
 			_, push_err = store.push_files(&a.store, event.text, timestamp)
+		} else if len(event.text) > store.INLINE_MAX {
+			reader: bytes.Reader
+			_, push_err = store.push_reader(
+				&a.store,
+				.Text,
+				bytes.reader_init(&reader, transmute([]u8)event.text),
+				timestamp,
+			)
 		} else {
 			_, push_err = store.push_text(&a.store, event.text, timestamp)
 		}

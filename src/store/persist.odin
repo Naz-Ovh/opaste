@@ -11,7 +11,7 @@ import "core:strings"
 // File signature of the history index.
 INDEX_MAGIC :: [4]u8{'O', 'P', 'I', 'X'}
 // Current index format version.
-INDEX_VERSION :: 1
+INDEX_VERSION :: 2
 
 // Index file header, little-endian on disk.
 @(private)
@@ -94,6 +94,8 @@ save_index :: proc(s: ^Store, path: string) -> (err: Error) {
 			data_len  = u32le(len(data)),
 		}
 		io.write_full(out, mem.ptr_to_bytes(&record)) or_return
+		identity := u64le(meta.identity)
+		io.write_full(out, mem.ptr_to_bytes(&identity)) or_return
 		io.write_full(out, transmute([]u8)data) or_return
 	}
 	bufio.writer_flush(&w) or_return
@@ -105,7 +107,7 @@ save_index :: proc(s: ^Store, path: string) -> (err: Error) {
 
 // Replaces the contents of `s` with the index at `path`; on any error `s` is left unchanged.
 @(require_results)
-load_index :: proc(s: ^Store, path: string) -> (err: Error) {
+load_index :: proc(s: ^Store, path: string, migrated: ^bool = nil) -> (err: Error) {
 	file := os.open(path) or_return
 	defer _ = os.close(file)
 
@@ -119,7 +121,8 @@ load_index :: proc(s: ^Store, path: string) -> (err: Error) {
 	if header.magic != INDEX_MAGIC {
 		return .Corrupt_Index
 	}
-	if header.version != INDEX_VERSION {
+	legacy := header.version == 1
+	if !legacy && header.version != INDEX_VERSION {
 		return .Unsupported_Version
 	}
 
@@ -130,7 +133,7 @@ load_index :: proc(s: ^Store, path: string) -> (err: Error) {
 		destroy(&fresh)
 	}
 	for _ in 0 ..< header.count {
-		load_record(&fresh, src) or_return
+		load_record(&fresh, src, legacy) or_return
 	}
 	extra: [1]u8
 	if _, extra_err := io.read(src, extra[:]); extra_err != .EOF {
@@ -138,13 +141,16 @@ load_index :: proc(s: ^Store, path: string) -> (err: Error) {
 	}
 	destroy(s)
 	s^ = fresh
+	if migrated != nil {
+		migrated^ = legacy
+	}
 	return nil
 }
 
 // Reads one record from `src` and appends it as the newest entry of `s`.
 @(private)
 @(require_results)
-load_record :: proc(s: ^Store, src: io.Reader) -> Error {
+load_record :: proc(s: ^Store, src: io.Reader, legacy: bool) -> Error {
 	record: Index_Record
 	read_exact(src, mem.ptr_to_bytes(&record)) or_return
 	if record.kind > u8(max(Clip_Kind)) || record.flags - {.Pinned, .Spilled} != {} {
@@ -161,17 +167,36 @@ load_record :: proc(s: ^Store, src: io.Reader) -> Error {
 	if _, found := find_by_hash(s, u64(record.hash)); found {
 		return .Corrupt_Index
 	}
-	data := make([]u8, data_len, vmem.arena_allocator(&s.arena)) or_return
+	identity: u64le
+	if !legacy {
+		read_exact(src, mem.ptr_to_bytes(&identity)) or_return
+	}
+	buffer: [INLINE_MAX]u8
+	data := buffer[:data_len]
 	read_exact(src, data) or_return
-	text := string(data)
 	meta := Clip_Meta {
 		hash      = u64(record.hash),
+		identity  = u64(identity),
 		timestamp = i64(record.timestamp),
 		size      = u64(record.size),
 		kind      = Clip_Kind(record.kind),
 		pinned    = .Pinned in record.flags,
 		spilled   = spilled,
 	}
+	if legacy {
+		meta.identity = payload_identity(meta.kind, data, meta.hash) if !spilled else meta.hash
+		if spilled && meta.kind != .Files {
+			path := blob_path(s, meta.hash, s.allocator) or_return
+			defer delete(path, s.allocator)
+			meta.identity = file_identity(meta.kind, path, meta.hash)
+		}
+	}
+	if existing, found := find_by_identity(s, meta.kind, meta.identity, meta.hash); found {
+		s.meta[existing.idx].pinned ||= meta.pinned
+		touch(s, existing, meta.timestamp)
+		return nil
+	}
+	text := strings.clone(string(data), vmem.arena_allocator(&s.arena)) or_return
 	if spilled {
 		meta.preview = text
 		_ = add_entry(s, meta, "") or_return
