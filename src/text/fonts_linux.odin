@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:c"
 import "core:dynlib"
 import "core:mem"
+import "core:sync"
 import "core:unicode"
 
 // Text_Error identifies a text engine failure.
@@ -48,10 +49,42 @@ Engine :: struct {
 	px:              i32,
 	open_faces:      int,
 	loaded:          bool,
+	fc_user:         bool,
 	cache:           map[Glyph_Key]Glyph,
 	gray:            [dynamic]u8,
 	color_pixels:    [dynamic]u32,
 }
+// Fontconfig state is process-wide, so only the last engine to unload may finalize it.
+@(private = "file")
+fc_users: struct {
+	lock:  sync.Mutex,
+	count: int,
+}
+
+// fc_acquire records the engine as a fontconfig user before its first fontconfig call.
+@(private = "file")
+fc_acquire :: proc(e: ^Engine) {
+	if sync.mutex_guard(&fc_users.lock) {
+		fc_users.count += 1
+		e.fc_user = true
+	}
+}
+
+// fc_release ends the engine's fontconfig use and finalizes fontconfig after the last user.
+@(private = "file")
+fc_release :: proc(e: ^Engine) {
+	if !e.fc_user {
+		return
+	}
+	if sync.mutex_guard(&fc_users.lock) {
+		fc_users.count -= 1
+		if fc_users.count == 0 {
+			e.fc.FcFini()
+		}
+		e.fc_user = false
+	}
+}
+
 // load opens the font libraries and collects fallback matches.
 @(require_results)
 load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
@@ -117,6 +150,7 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	   e.hb.hb_font_destroy == nil {
 		return Text_Error.Symbol_Missing
 	}
+	fc_acquire(e)
 	e.config = e.fc.FcInitLoadConfigAndFonts()
 	if e.config == nil {
 		return Text_Error.Fontconfig_Failed
@@ -232,8 +266,8 @@ unload :: proc(e: ^Engine) {
 	}
 	if e.config != nil {
 		e.fc.FcConfigDestroy(e.config)
-		e.fc.FcFini()
 	}
+	fc_release(e)
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)

@@ -10,4 +10,4 @@ The glyph cache is keyed by font index and glyph ID. Entries reference flat gray
 
 Measurement returns the shaped advance. Drawing uses the same advances and clips overlong lines at cluster boundaries before appending an ellipsis. The canvas applies its own pixel clip.
 
-Unload destroys the HarfBuzz fonts and buffer, FreeType faces and library, and fontconfig objects, including the emoji match pattern, then closes the shared libraries and frees the font list and glyph cache. The zero-valued engine is unloaded.
+Unload destroys the HarfBuzz fonts and buffer, FreeType faces and library, and fontconfig objects, including the emoji match pattern, then closes the shared libraries and frees the font list and glyph cache. Fontconfig keeps one state for the whole process, so a process-wide count of engines guards `FcFini`. Only the last engine to unload calls it, which lets several engines, such as parallel tests, load and unload safely. The zero-valued engine is unloaded.
